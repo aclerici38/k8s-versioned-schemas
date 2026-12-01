@@ -2914,6 +2914,17 @@ spec:
                             Enabled turns code mode on. When false (the default), execute_tool_script is not
                             advertised in tools/list and scripts cannot be executed.
                           type: boolean
+                        maxConcurrentScripts:
+                          default: 2
+                          description: |-
+                            MaxConcurrentScripts caps how many sandboxed scripts run at once on this vMCP
+                            server; another script waits for a free slot until its deadline. A script holds
+                            its slot until it ends, including while it waits on backends. Defaults to 2 if
+                            unset. Zero removes the cap: scripts then use up to 128 MiB each with no bound
+                            on the total, so size the pod's memory limit for the expected number of
+                            concurrent scripts. Applies only when sandbox is enabled.
+                          minimum: 0
+                          type: integer
                         parallelMaxConcurrency:
                           default: 10
                           description: |-
@@ -2921,6 +2932,16 @@ spec:
                             may run concurrently. Defaults to 10 if unset or zero.
                           minimum: 1
                           type: integer
+                        sandbox:
+                          default: true
+                          description: |-
+                            Sandbox runs every script in a separate process with a 128 MiB memory limit
+                            (enforced on Linux), so a script cannot exhaust vMCP's memory. Defaults to true.
+                            Setting it to false runs scripts inside the vMCP process with no memory bound:
+                            one script can then allocate until the pod is OOM-killed, failing every request
+                            it serves. Disable it only when every client that can call execute_tool_script is
+                            fully trusted.
+                          type: boolean
                         stepLimit:
                           default: 100000
                           description: |-
@@ -3298,6 +3319,18 @@ spec:
                                 empty. Must match the entity type used in EntitiesJSON for transitive
                                 `in` checks to resolve. Namespaced names (`Foo::Bar`) are not yet supported.
                               type: string
+                            multiValuedClaims:
+                              description: |-
+                                MultiValuedClaims lists JWT claim names (bare, e.g. "scp" or "scope")
+                                whose value is exposed to Cedar in two normalized forms: "claim_<name>"
+                                as a space-delimited string and "claimset_<name>" as a Cedar Set of the
+                                claim's elements. Only list claims whose elements never contain spaces,
+                                such as OAuth scopes; do not list group or role claims, because a string
+                                value is split on spaces. See cedar.ConfigOptions.MultiValuedClaims.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
                             policies:
                               description: Policies contains Cedar policy definitions (when Type = "cedar").
                               items:
@@ -3424,6 +3457,38 @@ spec:
                           type: string
                       required:
                         - type
+                      type: object
+                    instructions:
+                      description: |-
+                        Instructions sets the instructions clients receive in the result of a
+                        successful initialize or server/discover request: vMCP combines it with
+                        any instructions it produces, as mode says. A VirtualMCPServer sets
+                        either spec.instructions or this field, not both.
+                      properties:
+                        mode:
+                          default: append
+                          description: |-
+                            Mode says how value combines with the instructions the server returns.
+                            replace returns value alone. append returns the server's instructions,
+                            a blank line, and value. prepend returns value, a blank line, and the
+                            server's instructions. When the server returns no instructions, every
+                            mode returns value alone.
+                          enum:
+                            - replace
+                            - append
+                            - prepend
+                          type: string
+                        value:
+                          description: |-
+                            Value is the text that mode combines with the server's instructions.
+                            Leading and trailing ASCII white space (tab, LF, FF, CR, space) is
+                            dropped, and a value that is only such white space is rejected.
+                          maxLength: 65536
+                          minLength: 1
+                          pattern: \S
+                          type: string
+                      required:
+                        - value
                       type: object
                     metadata:
                       additionalProperties:
@@ -3554,7 +3619,29 @@ spec:
                                 type: string
                               description: PerWorkload defines per-workload timeout overrides.
                               type: object
+                            sessionInit:
+                              description: |-
+                                SessionInit caps the whole backend fan-out when a session is created or
+                                restored. BackendInit bounds each backend on its own, but backends are
+                                initialised a limited number at a time, so with many stalling backends
+                                they queue and the total exceeds BackendInit. Unset or zero means no
+                                overall cap, the default.
+
+                                It is best-effort: backends that have not finished when it expires are
+                                omitted from that session. On restore, an omitted backend is dropped from
+                                the stored session's backend list and is not reconnected for that session.
+                                It bounds only backend connection and initialization, not the capability
+                                aggregation that runs afterwards during session registration, and it is a
+                                soft bound that relies on backend connectors honouring context
+                                cancellation. Restore already has its own fixed cap (15s), so a longer
+                                value has no effect there. When both are set, it must not be shorter
+                                than BackendInit.
+                              pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                              type: string
                           type: object
+                          x-kubernetes-validations:
+                            - message: sessionInit must not be shorter than backendInit
+                              rule: '!has(self.backendInit) || !has(self.sessionInit) || duration(self.sessionInit) == duration(''0s'') || duration(self.backendInit) <= duration(self.sessionInit)'
                       type: object
                     optimizer:
                       description: |-
@@ -3670,6 +3757,7 @@ spec:
                         OutgoingAuth configures how the virtual MCP server authenticates to backends.
                         When using the Kubernetes operator, this is populated by the converter from
                         VirtualMCPServerSpec.OutgoingAuth and any values set here will be superseded.
+                        See VirtualMCPServerSpec.OutgoingAuth for supported MCPExternalAuthConfig types.
                       properties:
                         backends:
                           additionalProperties:
@@ -4232,7 +4320,8 @@ spec:
                           description: |-
                             Source defines how to discover backend auth: "inline", "discovered"
                             - inline: Explicit configuration in OutgoingAuth
-                            - discovered: Auto-discover from backend MCPServer.externalAuthConfigRef (Kubernetes only)
+                            - discovered: Auto-discover from backend MCPServer, MCPRemoteProxy, and
+                              MCPServerEntry externalAuthConfigRef fields (Kubernetes only)
                           type: string
                       required:
                         - source
@@ -4702,6 +4791,25 @@ spec:
                           required:
                             - policies
                           type: object
+                        multiValuedClaims:
+                          description: |-
+                            MultiValuedClaims lists JWT claim names (bare, e.g. "scp" or "scope")
+                            whose value is exposed to Cedar in two normalized forms: "claim_<name>"
+                            as a space-delimited string and "claimset_<name>" as a Cedar Set of the
+                            claim's elements. Only list claims whose elements never contain spaces,
+                            such as OAuth scopes; do not list group or role claims, because a string
+                            value is split on spaces ("Domain Admins" becomes "Domain" and "Admins").
+                            When Type is "configMap", a multi_valued_claims entry
+                            in the referenced ConfigMap is overridden by this field if both are set.
+                            The override applies only when this list is non-empty: leaving it unset
+                            or setting it to an empty list keeps the ConfigMap-supplied list, so it
+                            cannot be used to clear multi_valued_claims from the ConfigMap.
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
                         roleClaimName:
                           description: |-
                             RoleClaimName is the JWT claim key that contains role membership for the
@@ -4795,21 +4903,61 @@ spec:
                       rule: 'self.type == ''oidc'' ? has(self.oidcConfigRef) : true'
                     - message: authzConfig and authzConfigRef are mutually exclusive; use authzConfigRef to reference a shared MCPAuthzConfig
                       rule: '!(has(self.authzConfig) && has(self.authzConfigRef))'
+                instructions:
+                  description: |-
+                    Instructions sets the instructions clients receive in the result of a successful
+                    initialize or server/discover request: the Virtual MCP server combines it with
+                    any instructions it produces, as mode says. Clients commonly add server
+                    instructions to the model's context, so this adds policy or usage guidance
+                    without changing the server. Set this or config.instructions, not both.
+                  properties:
+                    mode:
+                      default: append
+                      description: |-
+                        Mode says how value combines with the instructions the server returns.
+                        replace returns value alone. append returns the server's instructions,
+                        a blank line, and value. prepend returns value, a blank line, and the
+                        server's instructions. When the server returns no instructions, every
+                        mode returns value alone.
+                      enum:
+                        - replace
+                        - append
+                        - prepend
+                      type: string
+                    value:
+                      description: |-
+                        Value is the text that mode combines with the server's instructions.
+                        Leading and trailing ASCII white space (tab, LF, FF, CR, space) is
+                        dropped, and a value that is only such white space is rejected.
+                      maxLength: 65536
+                      minLength: 1
+                      pattern: \S
+                      type: string
+                  required:
+                    - value
+                  type: object
                 outgoingAuth:
                   description: |-
-                    OutgoingAuth configures authentication from Virtual MCP to backend MCPServers.
+                    OutgoingAuth configures authentication from Virtual MCP to backend resources.
                     This field takes precedence over config.OutgoingAuth and should be preferred because it
                     supports Kubernetes-native secret references (SecretKeyRef, ConfigMapRef) for secure
                     dynamic discovery of credentials, rather than requiring secrets to be embedded in config.
+                    Referenced MCPExternalAuthConfig types supported by VirtualMCPServer are tokenExchange,
+                    headerInjection, unauthenticated, awsSts, upstreamInject, xaa, and obo.
+                    Unsupported types are reported per backend in
+                    status.conditions with Reason: UnsupportedAuthType.
                   properties:
                     backends:
                       additionalProperties:
-                        description: BackendAuthConfig defines authentication configuration for a backend MCPServer
+                        description: BackendAuthConfig defines authentication configuration for a backend resource.
                         properties:
                           externalAuthConfigRef:
                             description: |-
-                              ExternalAuthConfigRef references an MCPExternalAuthConfig resource
-                              Only used when Type is "externalAuthConfigRef"
+                              ExternalAuthConfigRef references an MCPExternalAuthConfig resource.
+                              Only used when Type is "externalAuthConfigRef". Supported referenced types are
+                              tokenExchange, headerInjection, unauthenticated, awsSts, upstreamInject, xaa,
+                              and obo. Unsupported types are reported for the affected backend in
+                              status.conditions with Reason: UnsupportedAuthType.
                             properties:
                               name:
                                 description: Name is the name of the MCPExternalAuthConfig resource
@@ -4835,8 +4983,11 @@ spec:
                       properties:
                         externalAuthConfigRef:
                           description: |-
-                            ExternalAuthConfigRef references an MCPExternalAuthConfig resource
-                            Only used when Type is "externalAuthConfigRef"
+                            ExternalAuthConfigRef references an MCPExternalAuthConfig resource.
+                            Only used when Type is "externalAuthConfigRef". Supported referenced types are
+                            tokenExchange, headerInjection, unauthenticated, awsSts, upstreamInject, xaa,
+                            and obo. Unsupported types are reported for the affected backend in
+                            status.conditions with Reason: UnsupportedAuthType.
                           properties:
                             name:
                               description: Name is the name of the MCPExternalAuthConfig resource
@@ -4857,7 +5008,8 @@ spec:
                       default: discovered
                       description: |-
                         Source defines how backend authentication configurations are determined
-                        - discovered: Automatically discover from backend's MCPServer.spec.externalAuthConfigRef
+                        - discovered: Automatically discover from backend MCPServer, MCPRemoteProxy,
+                          and MCPServerEntry externalAuthConfigRef fields
                         - inline: Explicit per-backend configuration in VirtualMCPServer
                       enum:
                         - discovered
@@ -5038,6 +5190,8 @@ spec:
                   rule: '!has(self.config) || !has(self.config.sessionStorage) || !has(self.config.sessionStorage.tls)'
                 - message: embeddingServerRef provisions a managed TEI server and cannot be combined with optimizer.embeddingProvider 'openai'; openai mode uses embeddingService directly
                   rule: '!(has(self.embeddingServerRef) && has(self.config) && has(self.config.optimizer) && has(self.config.optimizer.embeddingProvider) && self.config.optimizer.embeddingProvider == ''openai'')'
+                - message: set instructions or config.instructions, not both
+                  rule: '!(has(self.instructions) && has(self.config) && has(self.config.instructions))'
                 - message: authServerUpstreamFilter requires authServerConfig to be set
                   rule: '!has(self.authServerUpstreamFilter) || has(self.authServerConfig)'
                 - message: authServerUpstreamFilter requires at least two configured upstream providers
@@ -8247,6 +8401,17 @@ spec:
                             Enabled turns code mode on. When false (the default), execute_tool_script is not
                             advertised in tools/list and scripts cannot be executed.
                           type: boolean
+                        maxConcurrentScripts:
+                          default: 2
+                          description: |-
+                            MaxConcurrentScripts caps how many sandboxed scripts run at once on this vMCP
+                            server; another script waits for a free slot until its deadline. A script holds
+                            its slot until it ends, including while it waits on backends. Defaults to 2 if
+                            unset. Zero removes the cap: scripts then use up to 128 MiB each with no bound
+                            on the total, so size the pod's memory limit for the expected number of
+                            concurrent scripts. Applies only when sandbox is enabled.
+                          minimum: 0
+                          type: integer
                         parallelMaxConcurrency:
                           default: 10
                           description: |-
@@ -8254,6 +8419,16 @@ spec:
                             may run concurrently. Defaults to 10 if unset or zero.
                           minimum: 1
                           type: integer
+                        sandbox:
+                          default: true
+                          description: |-
+                            Sandbox runs every script in a separate process with a 128 MiB memory limit
+                            (enforced on Linux), so a script cannot exhaust vMCP's memory. Defaults to true.
+                            Setting it to false runs scripts inside the vMCP process with no memory bound:
+                            one script can then allocate until the pod is OOM-killed, failing every request
+                            it serves. Disable it only when every client that can call execute_tool_script is
+                            fully trusted.
+                          type: boolean
                         stepLimit:
                           default: 100000
                           description: |-
@@ -8631,6 +8806,18 @@ spec:
                                 empty. Must match the entity type used in EntitiesJSON for transitive
                                 `in` checks to resolve. Namespaced names (`Foo::Bar`) are not yet supported.
                               type: string
+                            multiValuedClaims:
+                              description: |-
+                                MultiValuedClaims lists JWT claim names (bare, e.g. "scp" or "scope")
+                                whose value is exposed to Cedar in two normalized forms: "claim_<name>"
+                                as a space-delimited string and "claimset_<name>" as a Cedar Set of the
+                                claim's elements. Only list claims whose elements never contain spaces,
+                                such as OAuth scopes; do not list group or role claims, because a string
+                                value is split on spaces. See cedar.ConfigOptions.MultiValuedClaims.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
                             policies:
                               description: Policies contains Cedar policy definitions (when Type = "cedar").
                               items:
@@ -8757,6 +8944,38 @@ spec:
                           type: string
                       required:
                         - type
+                      type: object
+                    instructions:
+                      description: |-
+                        Instructions sets the instructions clients receive in the result of a
+                        successful initialize or server/discover request: vMCP combines it with
+                        any instructions it produces, as mode says. A VirtualMCPServer sets
+                        either spec.instructions or this field, not both.
+                      properties:
+                        mode:
+                          default: append
+                          description: |-
+                            Mode says how value combines with the instructions the server returns.
+                            replace returns value alone. append returns the server's instructions,
+                            a blank line, and value. prepend returns value, a blank line, and the
+                            server's instructions. When the server returns no instructions, every
+                            mode returns value alone.
+                          enum:
+                            - replace
+                            - append
+                            - prepend
+                          type: string
+                        value:
+                          description: |-
+                            Value is the text that mode combines with the server's instructions.
+                            Leading and trailing ASCII white space (tab, LF, FF, CR, space) is
+                            dropped, and a value that is only such white space is rejected.
+                          maxLength: 65536
+                          minLength: 1
+                          pattern: \S
+                          type: string
+                      required:
+                        - value
                       type: object
                     metadata:
                       additionalProperties:
@@ -8887,7 +9106,29 @@ spec:
                                 type: string
                               description: PerWorkload defines per-workload timeout overrides.
                               type: object
+                            sessionInit:
+                              description: |-
+                                SessionInit caps the whole backend fan-out when a session is created or
+                                restored. BackendInit bounds each backend on its own, but backends are
+                                initialised a limited number at a time, so with many stalling backends
+                                they queue and the total exceeds BackendInit. Unset or zero means no
+                                overall cap, the default.
+
+                                It is best-effort: backends that have not finished when it expires are
+                                omitted from that session. On restore, an omitted backend is dropped from
+                                the stored session's backend list and is not reconnected for that session.
+                                It bounds only backend connection and initialization, not the capability
+                                aggregation that runs afterwards during session registration, and it is a
+                                soft bound that relies on backend connectors honouring context
+                                cancellation. Restore already has its own fixed cap (15s), so a longer
+                                value has no effect there. When both are set, it must not be shorter
+                                than BackendInit.
+                              pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                              type: string
                           type: object
+                          x-kubernetes-validations:
+                            - message: sessionInit must not be shorter than backendInit
+                              rule: '!has(self.backendInit) || !has(self.sessionInit) || duration(self.sessionInit) == duration(''0s'') || duration(self.backendInit) <= duration(self.sessionInit)'
                       type: object
                     optimizer:
                       description: |-
@@ -9003,6 +9244,7 @@ spec:
                         OutgoingAuth configures how the virtual MCP server authenticates to backends.
                         When using the Kubernetes operator, this is populated by the converter from
                         VirtualMCPServerSpec.OutgoingAuth and any values set here will be superseded.
+                        See VirtualMCPServerSpec.OutgoingAuth for supported MCPExternalAuthConfig types.
                       properties:
                         backends:
                           additionalProperties:
@@ -9565,7 +9807,8 @@ spec:
                           description: |-
                             Source defines how to discover backend auth: "inline", "discovered"
                             - inline: Explicit configuration in OutgoingAuth
-                            - discovered: Auto-discover from backend MCPServer.externalAuthConfigRef (Kubernetes only)
+                            - discovered: Auto-discover from backend MCPServer, MCPRemoteProxy, and
+                              MCPServerEntry externalAuthConfigRef fields (Kubernetes only)
                           type: string
                       required:
                         - source
@@ -10035,6 +10278,25 @@ spec:
                           required:
                             - policies
                           type: object
+                        multiValuedClaims:
+                          description: |-
+                            MultiValuedClaims lists JWT claim names (bare, e.g. "scp" or "scope")
+                            whose value is exposed to Cedar in two normalized forms: "claim_<name>"
+                            as a space-delimited string and "claimset_<name>" as a Cedar Set of the
+                            claim's elements. Only list claims whose elements never contain spaces,
+                            such as OAuth scopes; do not list group or role claims, because a string
+                            value is split on spaces ("Domain Admins" becomes "Domain" and "Admins").
+                            When Type is "configMap", a multi_valued_claims entry
+                            in the referenced ConfigMap is overridden by this field if both are set.
+                            The override applies only when this list is non-empty: leaving it unset
+                            or setting it to an empty list keeps the ConfigMap-supplied list, so it
+                            cannot be used to clear multi_valued_claims from the ConfigMap.
+                          items:
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
                         roleClaimName:
                           description: |-
                             RoleClaimName is the JWT claim key that contains role membership for the
@@ -10128,21 +10390,61 @@ spec:
                       rule: 'self.type == ''oidc'' ? has(self.oidcConfigRef) : true'
                     - message: authzConfig and authzConfigRef are mutually exclusive; use authzConfigRef to reference a shared MCPAuthzConfig
                       rule: '!(has(self.authzConfig) && has(self.authzConfigRef))'
+                instructions:
+                  description: |-
+                    Instructions sets the instructions clients receive in the result of a successful
+                    initialize or server/discover request: the Virtual MCP server combines it with
+                    any instructions it produces, as mode says. Clients commonly add server
+                    instructions to the model's context, so this adds policy or usage guidance
+                    without changing the server. Set this or config.instructions, not both.
+                  properties:
+                    mode:
+                      default: append
+                      description: |-
+                        Mode says how value combines with the instructions the server returns.
+                        replace returns value alone. append returns the server's instructions,
+                        a blank line, and value. prepend returns value, a blank line, and the
+                        server's instructions. When the server returns no instructions, every
+                        mode returns value alone.
+                      enum:
+                        - replace
+                        - append
+                        - prepend
+                      type: string
+                    value:
+                      description: |-
+                        Value is the text that mode combines with the server's instructions.
+                        Leading and trailing ASCII white space (tab, LF, FF, CR, space) is
+                        dropped, and a value that is only such white space is rejected.
+                      maxLength: 65536
+                      minLength: 1
+                      pattern: \S
+                      type: string
+                  required:
+                    - value
+                  type: object
                 outgoingAuth:
                   description: |-
-                    OutgoingAuth configures authentication from Virtual MCP to backend MCPServers.
+                    OutgoingAuth configures authentication from Virtual MCP to backend resources.
                     This field takes precedence over config.OutgoingAuth and should be preferred because it
                     supports Kubernetes-native secret references (SecretKeyRef, ConfigMapRef) for secure
                     dynamic discovery of credentials, rather than requiring secrets to be embedded in config.
+                    Referenced MCPExternalAuthConfig types supported by VirtualMCPServer are tokenExchange,
+                    headerInjection, unauthenticated, awsSts, upstreamInject, xaa, and obo.
+                    Unsupported types are reported per backend in
+                    status.conditions with Reason: UnsupportedAuthType.
                   properties:
                     backends:
                       additionalProperties:
-                        description: BackendAuthConfig defines authentication configuration for a backend MCPServer
+                        description: BackendAuthConfig defines authentication configuration for a backend resource.
                         properties:
                           externalAuthConfigRef:
                             description: |-
-                              ExternalAuthConfigRef references an MCPExternalAuthConfig resource
-                              Only used when Type is "externalAuthConfigRef"
+                              ExternalAuthConfigRef references an MCPExternalAuthConfig resource.
+                              Only used when Type is "externalAuthConfigRef". Supported referenced types are
+                              tokenExchange, headerInjection, unauthenticated, awsSts, upstreamInject, xaa,
+                              and obo. Unsupported types are reported for the affected backend in
+                              status.conditions with Reason: UnsupportedAuthType.
                             properties:
                               name:
                                 description: Name is the name of the MCPExternalAuthConfig resource
@@ -10168,8 +10470,11 @@ spec:
                       properties:
                         externalAuthConfigRef:
                           description: |-
-                            ExternalAuthConfigRef references an MCPExternalAuthConfig resource
-                            Only used when Type is "externalAuthConfigRef"
+                            ExternalAuthConfigRef references an MCPExternalAuthConfig resource.
+                            Only used when Type is "externalAuthConfigRef". Supported referenced types are
+                            tokenExchange, headerInjection, unauthenticated, awsSts, upstreamInject, xaa,
+                            and obo. Unsupported types are reported for the affected backend in
+                            status.conditions with Reason: UnsupportedAuthType.
                           properties:
                             name:
                               description: Name is the name of the MCPExternalAuthConfig resource
@@ -10190,7 +10495,8 @@ spec:
                       default: discovered
                       description: |-
                         Source defines how backend authentication configurations are determined
-                        - discovered: Automatically discover from backend's MCPServer.spec.externalAuthConfigRef
+                        - discovered: Automatically discover from backend MCPServer, MCPRemoteProxy,
+                          and MCPServerEntry externalAuthConfigRef fields
                         - inline: Explicit per-backend configuration in VirtualMCPServer
                       enum:
                         - discovered
@@ -10371,6 +10677,8 @@ spec:
                   rule: '!has(self.config) || !has(self.config.sessionStorage) || !has(self.config.sessionStorage.tls)'
                 - message: embeddingServerRef provisions a managed TEI server and cannot be combined with optimizer.embeddingProvider 'openai'; openai mode uses embeddingService directly
                   rule: '!(has(self.embeddingServerRef) && has(self.config) && has(self.config.optimizer) && has(self.config.optimizer.embeddingProvider) && self.config.optimizer.embeddingProvider == ''openai'')'
+                - message: set instructions or config.instructions, not both
+                  rule: '!(has(self.instructions) && has(self.config) && has(self.config.instructions))'
                 - message: authServerUpstreamFilter requires authServerConfig to be set
                   rule: '!has(self.authServerUpstreamFilter) || has(self.authServerConfig)'
                 - message: authServerUpstreamFilter requires at least two configured upstream providers
