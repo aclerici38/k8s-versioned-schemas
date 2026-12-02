@@ -1,107 +1,10 @@
 {
-  "description": "Auto-generated derived type for ClusterRepositorySpec via `CustomResource`",
+  "description": "Auto-generated derived type for RepositorySpec via `CustomResource`",
   "properties": {
     "spec": {
       "additionalProperties": false,
-      "description": "A cluster-scoped kopia repository referenceable from allow-listed namespaces.",
+      "description": "A kopia repository owned by one namespace, referenced by `SnapshotPolicy`s and `Restore`s.",
       "properties": {
-        "allowedNamespaces": {
-          "additionalProperties": false,
-          "description": "Which namespaces are permitted to reference this repository.",
-          "oneOf": [
-            {
-              "required": [
-                "list"
-              ]
-            },
-            {
-              "required": [
-                "selector"
-              ]
-            },
-            {
-              "required": [
-                "all"
-              ]
-            }
-          ],
-          "properties": {
-            "all": {
-              "description": "Allow all namespaces (must be `true`).",
-              "type": [
-                "boolean",
-                "null"
-              ]
-            },
-            "list": {
-              "description": "Explicit namespace names.",
-              "items": {
-                "type": "string"
-              },
-              "type": [
-                "array",
-                "null"
-              ]
-            },
-            "selector": {
-              "additionalProperties": false,
-              "description": "Match namespaces by label.",
-              "properties": {
-                "matchExpressions": {
-                  "description": "matchExpressions is a list of label selector requirements. The requirements are ANDed.",
-                  "items": {
-                    "additionalProperties": false,
-                    "description": "A label selector requirement is a selector that contains values, a key, and an operator that relates the key and values.",
-                    "properties": {
-                      "key": {
-                        "description": "key is the label key that the selector applies to.",
-                        "type": "string"
-                      },
-                      "operator": {
-                        "description": "operator represents a key's relationship to a set of values. Valid operators are In, NotIn, Exists and DoesNotExist.",
-                        "type": "string"
-                      },
-                      "values": {
-                        "description": "values is an array of string values. If the operator is In or NotIn, the values array must be non-empty. If the operator is Exists or DoesNotExist, the values array must be empty. This array is replaced during a strategic merge patch.",
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": [
-                          "array",
-                          "null"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "key",
-                      "operator"
-                    ],
-                    "type": "object"
-                  },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
-                },
-                "matchLabels": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "description": "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels map is equivalent to an element of matchExpressions, whose key field is \"key\", the operator is \"In\", and the values array contains only \"value\". The requirements are ANDed.",
-                  "type": [
-                    "object",
-                    "null"
-                  ]
-                }
-              },
-              "type": [
-                "object",
-                "null"
-              ]
-            }
-          },
-          "type": "object"
-        },
         "backend": {
           "additionalProperties": false,
           "description": "Exactly one storage backend.",
@@ -1075,25 +978,6 @@
             "null"
           ]
         },
-        "credentialProjection": {
-          "additionalProperties": false,
-          "description": "Repository-owner gate for projecting credential Secrets into a foreign consumer namespace.",
-          "nullable": true,
-          "properties": {
-            "allowed": {
-              "default": false,
-              "description": "When `true`, the owner permits projecting this repository's credential Secret(s) into a consumer namespace.",
-              "type": [
-                "boolean",
-                "null"
-              ]
-            }
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
         "deletionProtection": {
           "additionalProperties": false,
           "description": "Mass-deletion circuit breaker for this repository's Snapshots.",
@@ -1118,7 +1002,7 @@
         },
         "encryption": {
           "additionalProperties": false,
-          "description": "Repository password (a Secret reference that must carry an explicit `namespace`).",
+          "description": "Repository password (a Secret reference).",
           "properties": {
             "passwordSecretRef": {
               "additionalProperties": false,
@@ -1231,7 +1115,7 @@
         },
         "identityDefaults": {
           "additionalProperties": false,
-          "description": "Identity defaults (CEL `*Expr`) applied when consumers don't override.",
+          "description": "Identity defaults (CEL `*Expr`) applied when consumers don't override.\nSet `cluster` when this repository's backend is shared across clusters\n(e.g. one bucket backed up from more than one Kubernetes cluster) — the\ndefault kopia identity hostname then becomes `\u003cnamespace\u003e.\u003ccluster\u003e`\ninstead of bare `\u003cnamespace\u003e`, so same-named namespaces on different\nclusters never collide. Same semantics as `ClusterRepository`'s field of\nthe same name (ADR-0004 §5); a consumer's explicit `spec.identity` still\nwins over anything here.",
           "nullable": true,
           "properties": {
             "cluster": {
@@ -1266,7 +1150,7 @@
         },
         "maintenance": {
           "additionalProperties": false,
-          "description": "Maintenance control; `maintenance.namespace` selects where the owned `Maintenance` CR lands.",
+          "description": "Maintenance control; when absent or enabled the reconciler creates and owns a `Maintenance` CR.",
           "nullable": true,
           "properties": {
             "enabled": {
@@ -5240,7 +5124,7 @@
         },
         "server": {
           "additionalProperties": false,
-          "description": "Optional kopia web-UI server (the target `namespace` is required).",
+          "description": "Optional kopia web-UI server, exposed via a `Service` in this namespace.",
           "nullable": true,
           "properties": {
             "auth": {
@@ -5330,10 +5214,6 @@
                 }
               },
               "type": "object"
-            },
-            "namespace": {
-              "description": "Target namespace for the server Deployment/Service (and generated Secret).",
-              "type": "string"
             },
             "podSecurityContext": {
               "additionalProperties": false,
@@ -5907,16 +5787,13 @@
               ]
             }
           },
-          "required": [
-            "namespace"
-          ],
           "type": [
             "object",
             "null"
           ]
         },
         "suspend": {
-          "description": "Pause ALL new work against this cluster repository (backups, restores, maintenance, replication, seeding, verification); held work resumes once unsuspended.",
+          "description": "Pause ALL new work against this repository (backups, restores, maintenance, replication, seeding, verification); held work resumes once unsuspended.",
           "type": [
             "boolean",
             "null"
@@ -5924,7 +5801,6 @@
         }
       },
       "required": [
-        "allowedNamespaces",
         "backend",
         "encryption"
       ],
@@ -5950,18 +5826,9 @@
     },
     "status": {
       "additionalProperties": false,
-      "description": "Observed state of a `ClusterRepository`; mirrors `RepositoryStatus` plus `allowedNamespaceCount`.",
+      "description": "Observed state of a `Repository`, carrying resolved values pinned by the reconciler.",
       "nullable": true,
       "properties": {
-        "allowedNamespaceCount": {
-          "description": "Number of namespaces currently resolved by `spec.allowedNamespaces`.",
-          "format": "int64",
-          "nullable": true,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "backend": {
           "description": "Mirror of `spec.backend` discriminant for the print column.",
           "nullable": true,
@@ -5972,7 +5839,7 @@
         },
         "catalog": {
           "additionalProperties": false,
-          "description": "Catalog-materialization status (discovered-backup count, last refresh).",
+          "description": "Catalog-materialization status (how many discovered `Snapshot`s, last refresh).",
           "nullable": true,
           "properties": {
             "coverage": {
@@ -6267,7 +6134,7 @@
           ]
         },
         "resolvedCredentialVersion": {
-          "description": "`resourceVersion` of the password Secret observed at the last connect attempt.",
+          "description": "`resourceVersion` of the password Secret the controller last connected with.\n\nA `filesystem` backend with no `volume` connects inside the controller, which\nrecords the version it read at every attempt, failed ones included. Every\nother backend connects in a mover Job, which records the version read just\nbefore that Job was created, and only when the Job connected. A repository\nthat was already `Ready` before its mover connects recorded a version gets\nthe Secret's current version on its next reconcile.\n\nRead it together with `phase` and `observedGeneration`: it proves a connect\nonly while the repository is `Ready` for its current spec.",
           "nullable": true,
           "type": [
             "string",
@@ -6488,6 +6355,6 @@
   "required": [
     "spec"
   ],
-  "title": "ClusterRepository",
+  "title": "Repository",
   "type": "object"
 }
