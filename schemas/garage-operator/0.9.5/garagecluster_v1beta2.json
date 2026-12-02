@@ -126,6 +126,197 @@
                 "string",
                 "null"
               ]
+            },
+            "webUI": {
+              "additionalProperties": false,
+              "description": "WebUI exposes Garage's web admin UI (served on this Admin API port by\nGarage v2.6.0 and newer) through a generated Ingress or HTTPRoute. It\ncontrols exposure only; Garage always serves the UI on the admin port\nand the operator cannot turn it off. Unset exposes nothing. Not\nsupported on management handles (spec.connectTo without storage or\ngateway), which run no Garage workload.",
+              "properties": {
+                "gateway": {
+                  "additionalProperties": false,
+                  "description": "Gateway configures a generated Gateway API HTTPRoute. Mutually exclusive\nwith Ingress. Requires the Gateway API CRDs and the operator's Gateway API\nsupport (chart value gatewayAPI.enabled); otherwise WebUIExposed is False with\nreason GatewayAPIUnavailable.",
+                  "properties": {
+                    "annotations": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Annotations to add to the HTTPRoute.",
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "labels": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Labels to add to the HTTPRoute. Operator-managed labels take precedence\non conflict.",
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "parentRefs": {
+                      "description": "ParentRefs are passed through verbatim to the HTTPRoute's\nspec.parentRefs (Gateway names, optional sectionName, and optional\ncross-namespace references). A parentRef without a namespace refers to\nthe cluster's namespace. At least one is required.",
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "ParentReference identifies an API object (usually a Gateway) that can be considered\na parent of this resource (usually a route). There are two kinds of parent resources\nwith \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nThis API may be extended in the future to support additional kinds of parent\nresources.\n\nThe API object must be valid in the cluster; the Group and Kind must\nbe registered in the cluster for this reference to be valid.",
+                        "properties": {
+                          "group": {
+                            "default": "gateway.networking.k8s.io",
+                            "description": "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core",
+                            "maxLength": 253,
+                            "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "kind": {
+                            "default": "Gateway",
+                            "description": "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.",
+                            "maxLength": 63,
+                            "minLength": 1,
+                            "pattern": "^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "description": "Name is the name of the referent.\n\nSupport: Core",
+                            "maxLength": 253,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "namespace": {
+                            "description": "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\u003cgateway:experimental:description\u003e\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\u003c/gateway:experimental:description\u003e\n\nSupport: Core",
+                            "maxLength": 63,
+                            "minLength": 1,
+                            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "port": {
+                            "description": "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\u003cgateway:experimental:description\u003e\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\u003c/gateway:experimental:description\u003e\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended",
+                            "format": "int32",
+                            "maximum": 65535,
+                            "minimum": 1,
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "sectionName": {
+                            "description": "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core",
+                            "maxLength": 253,
+                            "minLength": 1,
+                            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 32,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "parentRefs"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "hostname": {
+                  "description": "Hostname is the external hostname the UI is served on. Wildcards are\nnot supported.",
+                  "maxLength": 253,
+                  "minLength": 1,
+                  "pattern": "^[a-zA-Z0-9]([a-zA-Z0-9\\-\\.]*[a-zA-Z0-9])?$",
+                  "type": "string"
+                },
+                "ingress": {
+                  "additionalProperties": false,
+                  "description": "Ingress configures a generated Kubernetes Ingress. Mutually exclusive\nwith Gateway. Requires the operator's Ingress support (chart value\ningress.enabled); otherwise WebUIExposed is False with reason\nIngressDisabled.",
+                  "properties": {
+                    "annotations": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Annotations to add to the Ingress (for example cert-manager or\ningress-controller annotations).",
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "ingressClassName": {
+                      "description": "IngressClassName is the ingress class the Ingress must match\n(spec.ingressClassName). When empty, the Ingress is left without a\nclass so the cluster's default ingress controller picks it up.",
+                      "maxLength": 253,
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "labels": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Labels to add to the Ingress. Operator-managed labels take precedence\non conflict.",
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "tlsSecretName": {
+                      "description": "TLSSecretName is the name of a TLS Secret in the cluster's namespace,\nattached to the Ingress (spec.tls) for the hostname. The Secret must\nalready exist (or be issued by cert-manager from an annotation); the\noperator does not provision certificates.",
+                      "maxLength": 253,
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "scheme": {
+                  "description": "Scheme is the URL scheme published in status.endpoints.webUI.external.\nIt does not configure TLS. When unset it is https if\ningress.tlsSecretName is set and http otherwise; set it to https when\nTLS is terminated elsewhere (for example on the Gateway listener).",
+                  "enum": [
+                    "http",
+                    "https"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "hostname"
+              ],
+              "type": [
+                "object",
+                "null"
+              ],
+              "x-kubernetes-validations": [
+                {
+                  "message": "exactly one of webUI.ingress or webUI.gateway must be set",
+                  "rule": "has(self.ingress) != has(self.gateway)"
+                }
+              ]
             }
           },
           "type": [
@@ -4065,6 +4256,13 @@
                 "integer",
                 "null"
               ]
+            },
+            "publicEndpoint": {
+              "description": "PublicEndpoint is the public K2V URL advertised in auto-generated client\nconfigurations (Garage k2v_api.public_endpoint). Must be a complete URL\nwith a scheme and host, for example \"https://k2v.example.com\". There is\nno default. Rendered only for Garage v2.5.0 and newer; older tagged\nimages skip the key and admission warns.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "type": [
@@ -4106,7 +4304,7 @@
               ]
             },
             "minNodesHealthy": {
-              "description": "MinNodesHealthy is the minimum healthy nodes required before applying layout changes.",
+              "description": "MinNodesHealthy is the minimum healthy nodes required before applying layout changes.\n\nDeprecated: MinNodesHealthy is currently a no-op and is ignored by the\ncontroller; it will be removed in the next API version.",
               "type": [
                 "integer",
                 "null"
@@ -4862,6 +5060,20 @@
               "minimum": 1,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "publicEndpoint": {
+              "description": "PublicEndpoint is the public S3 URL advertised in auto-generated client\nconfigurations (Garage s3_api.public_endpoint). Must be a complete URL\nwith a scheme and host, for example \"https://s3.example.com\". There is no\ndefault. Rendered only for Garage v2.5.0 and newer; older tagged images\nskip the key and admission warns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "publicEndpointPathStyle": {
+              "description": "PublicEndpointPathStyle, when set, selects path-style (true) or\nvirtual-hosted (false) URLs in those auto-generated S3 client\nconfigurations (Garage s3_api.public_endpoint_path_style). Unset omits\nthe key so Garage applies its own default. Setting false requires\nrootDomain; Garage v2.5.0+ will not start otherwise. Rendered only for\nGarage v2.5.0 and newer; older tagged images skip the key and admission\nwarns.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -8409,6 +8621,7 @@
                     "properties": {
                       "hostPath": {
                         "description": "HostPath is an absolute directory on each selected Kubernetes Node.",
+                        "maxLength": 4096,
                         "type": "string"
                       },
                       "hostPathType": {
@@ -8510,6 +8723,7 @@
                     "properties": {
                       "hostPath": {
                         "description": "HostPath is an absolute directory on each selected Kubernetes Node.",
+                        "maxLength": 4096,
                         "type": "string"
                       },
                       "hostPathType": {
@@ -11363,6 +11577,10 @@
           ],
           "x-kubernetes-validations": [
             {
+              "message": "spec.storage.nodeLocalPools[].metadata.hostPath is immutable for retained pools",
+              "rule": "!has(oldSelf.nodeLocalPools) || !has(self.nodeLocalPools) || oldSelf.nodeLocalPools.all(o, self.nodeLocalPools.all(n, n.name != o.name || (has(o.metadata) \u0026\u0026 has(n.metadata) \u0026\u0026 o.metadata.hostPath == n.metadata.hostPath)))"
+            },
+            {
               "message": "initContainers and extraContainers names must be unique across both lists",
               "rule": "!has(self.initContainers) || !has(self.extraContainers) || !self.initContainers.exists(i, self.extraContainers.exists(e, e.name == i.name))"
             }
@@ -11505,12 +11723,32 @@
           "rule": "!has(self.gateway) || has(self.storage) || has(self.connectTo)"
         },
         {
+          "message": "spec.admin.webUI requires a Garage workload (spec.storage or spec.gateway); a management handle runs no Garage process to expose",
+          "rule": "!has(self.admin) || !has(self.admin.webUI) || has(self.storage) || has(self.gateway)"
+        },
+        {
           "message": "layoutManagement.siteRole: Follower requires at least one remoteClusters entry (a Follower with nothing to follow is a cluster nobody can assign roles to)",
           "rule": "!has(self.layoutManagement) || !has(self.layoutManagement.siteRole) || self.layoutManagement.siteRole != 'Follower' || (has(self.remoteClusters) \u0026\u0026 size(self.remoteClusters) \u003e 0)"
         },
         {
           "message": "layoutManagement.siteRole: Follower is not supported with connectTo; edge gateways and management handles act on their layout owner",
           "rule": "!has(self.layoutManagement) || !has(self.layoutManagement.siteRole) || self.layoutManagement.siteRole != 'Follower' || !has(self.connectTo)"
+        },
+        {
+          "message": "spec.storage presence (layout ownership vs connectTo/edge mode) is immutable after creation",
+          "rule": "has(self.storage) == has(oldSelf.storage)"
+        },
+        {
+          "message": "edge-gateway versus management-handle mode is immutable after creation",
+          "rule": "has(self.storage) || (has(self.gateway) == has(oldSelf.gateway))"
+        },
+        {
+          "message": "layoutPolicy transition from Manual to Auto is not supported (one-way only)",
+          "rule": "!has(oldSelf.layoutPolicy) || oldSelf.layoutPolicy != 'Manual' || (has(self.layoutPolicy) \u0026\u0026 self.layoutPolicy == 'Manual')"
+        },
+        {
+          "message": "spec.storage.layoutPolicy transition from Manual to Auto is not supported (one-way only)",
+          "rule": "!(has(oldSelf.storage) \u0026\u0026 ((has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto')) == 'Manual')) || (has(self.storage) \u0026\u0026 ((has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto')) == 'Manual'))"
         }
       ]
     },
@@ -11693,7 +11931,7 @@
           ]
         },
         "blockErrors": {
-          "description": "BlockErrors is the count of blocks with sync errors across all nodes.\nAbsent means not observed (Admin API unreachable, or a node that can\nhold blocks did not answer; silent capacityless gateways are ignored).\n0 means observed with no errors.",
+          "description": "BlockErrors is the count of blocks with sync errors across all nodes:\nthe largest per-node count reported by the block resync workers, a\nlower bound when more than one node reports errors. Block hashes\n(blockErrorDetails.topErrors) are listed only while a requested\nverify-redundancy proof runs and the set has at most 4096 records;\nthe count is then the exact number of distinct blocks.\nAbsent means not observed (Admin API unreachable, or a node that can\nhold blocks did not answer; silent capacityless gateways are ignored).\n0 means observed with no errors.",
           "format": "int32",
           "type": [
             "integer",
@@ -11857,6 +12095,30 @@
               "description": "Web is the web hosting endpoint.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "webUI": {
+              "additionalProperties": false,
+              "description": "WebUI is where Garage's web admin UI is reachable: the in-cluster URL\non the admin port and, when spec.admin.webUI exposes it, the external\nURL. Not set on management handles.",
+              "properties": {
+                "external": {
+                  "description": "External is the UI URL on spec.admin.webUI.hostname, published once\nthe generated Ingress or HTTPRoute is in place (WebUIExposed=True).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "inCluster": {
+                  "description": "InCluster is the UI URL through the \u003ccluster\u003e Service's admin port,\nalways published for operator-managed clusters. Garage serves the UI\nthere only when it was built with the \"webadmin\" feature (official\nimages v2.6.0 and newer); see the WebUIAvailable condition.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
                 "null"
               ]
             }
@@ -12176,7 +12438,7 @@
         },
         "layoutPreview": {
           "additionalProperties": false,
-          "description": "LayoutPreview shows what would change if staged layout is applied.",
+          "description": "LayoutPreview shows what would change if staged layout is applied.\n\nDeprecated: never populated by the operator. It will be removed in the next API version.",
           "properties": {
             "dataTransferEstimate": {
               "description": "DataTransferEstimate is a human-readable estimate of data movement.",
@@ -13172,7 +13434,7 @@
           "type": "string"
         },
         "stagedLayoutVersion": {
-          "description": "StagedLayoutVersion is the staged layout version pending application.",
+          "description": "StagedLayoutVersion is the staged layout version pending application.\n\nDeprecated: never populated by the operator. It will be removed in the next API version.",
           "format": "int64",
           "type": [
             "integer",
@@ -13180,7 +13442,7 @@
           ]
         },
         "stagedRoles": {
-          "description": "StagedRoles is the number of roles in the staged layout.",
+          "description": "StagedRoles is the number of roles in the staged layout.\n\nDeprecated: never populated by the operator. It will be removed in the next API version.",
           "format": "int32",
           "type": [
             "integer",
