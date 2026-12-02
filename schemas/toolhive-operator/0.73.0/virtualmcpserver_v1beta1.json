@@ -1,5 +1,5 @@
 {
-  "description": "VirtualMCPServer is the deprecated v1alpha1 version of the VirtualMCPServer resource.",
+  "description": "VirtualMCPServer is the Schema for the virtualmcpservers API\nVirtualMCPServer aggregates multiple backend MCPServers into a unified endpoint",
   "properties": {
     "apiVersion": {
       "description": "APIVersion defines the versioned schema of this representation of an object.\nServers should convert recognized schemas to the latest internal value, and\nmay reject unrecognized values.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
@@ -1860,7 +1860,7 @@
                         ]
                       },
                       "insecureAllowHTTP": {
-                        "description": "InsecureAllowHTTP permits plain-HTTP authorization and token endpoint URLs\nfor this upstream. Only for in-cluster development environments (e.g. an\nOAuth2 provider served over HTTP in a kind cluster) where TLS is not\navailable. Never set this in production.",
+                        "description": "InsecureAllowHTTP permits plain-HTTP authorization, token and userinfo\nendpoint URLs for this upstream. Only for in-cluster development\nenvironments (e.g. an OAuth2 provider served over HTTP in a kind cluster)\nwhere TLS is not available. Never set this in production.",
                         "type": [
                           "boolean",
                           "null"
@@ -2993,12 +2993,29 @@
                     "null"
                   ]
                 },
+                "maxConcurrentScripts": {
+                  "default": 2,
+                  "description": "MaxConcurrentScripts caps how many sandboxed scripts run at once on this vMCP\nserver; another script waits for a free slot until its deadline. A script holds\nits slot until it ends, including while it waits on backends. Defaults to 2 if\nunset. Zero removes the cap: scripts then use up to 128 MiB each with no bound\non the total, so size the pod's memory limit for the expected number of\nconcurrent scripts. Applies only when sandbox is enabled.",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "parallelMaxConcurrency": {
                   "default": 10,
                   "description": "ParallelMaxConcurrency caps the number of goroutines a script's parallel() builtin\nmay run concurrently. Defaults to 10 if unset or zero.",
                   "minimum": 1,
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "sandbox": {
+                  "default": true,
+                  "description": "Sandbox runs every script in a separate process with a 128 MiB memory limit\n(enforced on Linux), so a script cannot exhaust vMCP's memory. Defaults to true.\nSetting it to false runs scripts inside the vMCP process with no memory bound:\none script can then allocate until the pod is OOM-killed, failing every request\nit serves. Disable it only when every client that can call execute_tool_script is\nfully trusted.",
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 },
@@ -3459,6 +3476,17 @@
                         "null"
                       ]
                     },
+                    "multiValuedClaims": {
+                      "description": "MultiValuedClaims lists JWT claim names (bare, e.g. \"scp\" or \"scope\")\nwhose value is exposed to Cedar in two normalized forms: \"claim_\u003cname\u003e\"\nas a space-delimited string and \"claimset_\u003cname\u003e\" as a Cedar Set of the\nclaim's elements. Only list claims whose elements never contain spaces,\nsuch as OAuth scopes; do not list group or role claims, because a string\nvalue is split on spaces. See cedar.ConfigOptions.MultiValuedClaims.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "x-kubernetes-list-type": "atomic"
+                    },
                     "policies": {
                       "description": "Policies contains Cedar policy definitions (when Type = \"cedar\").",
                       "items": {
@@ -3618,6 +3646,39 @@
               },
               "required": [
                 "type"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "instructions": {
+              "additionalProperties": false,
+              "description": "Instructions sets the instructions clients receive in the result of a\nsuccessful initialize or server/discover request: vMCP combines it with\nany instructions it produces, as mode says. A VirtualMCPServer sets\neither spec.instructions or this field, not both.",
+              "properties": {
+                "mode": {
+                  "default": "append",
+                  "description": "Mode says how value combines with the instructions the server returns.\nreplace returns value alone. append returns the server's instructions,\na blank line, and value. prepend returns value, a blank line, and the\nserver's instructions. When the server returns no instructions, every\nmode returns value alone.",
+                  "enum": [
+                    "replace",
+                    "append",
+                    "prepend"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value": {
+                  "description": "Value is the text that mode combines with the server's instructions.\nLeading and trailing ASCII white space (tab, LF, FF, CR, space) is\ndropped, and a value that is only such white space is rejected.",
+                  "maxLength": 65536,
+                  "minLength": 1,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value"
               ],
               "type": [
                 "object",
@@ -3813,11 +3874,25 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "sessionInit": {
+                      "description": "SessionInit caps the whole backend fan-out when a session is created or\nrestored. BackendInit bounds each backend on its own, but backends are\ninitialised a limited number at a time, so with many stalling backends\nthey queue and the total exceeds BackendInit. Unset or zero means no\noverall cap, the default.\n\nIt is best-effort: backends that have not finished when it expires are\nomitted from that session. On restore, an omitted backend is dropped from\nthe stored session's backend list and is not reconnected for that session.\nIt bounds only backend connection and initialization, not the capability\naggregation that runs afterwards during session registration, and it is a\nsoft bound that relies on backend connectors honouring context\ncancellation. Restore already has its own fixed cap (15s), so a longer\nvalue has no effect there. When both are set, it must not be shorter\nthan BackendInit.",
+                      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "type": [
                     "object",
                     "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "sessionInit must not be shorter than backendInit",
+                      "rule": "!has(self.backendInit) || !has(self.sessionInit) || duration(self.sessionInit) == duration('0s') || duration(self.backendInit) \u003c= duration(self.sessionInit)"
+                    }
                   ]
                 }
               },
@@ -3923,7 +3998,7 @@
             },
             "outgoingAuth": {
               "additionalProperties": false,
-              "description": "OutgoingAuth configures how the virtual MCP server authenticates to backends.\nWhen using the Kubernetes operator, this is populated by the converter from\nVirtualMCPServerSpec.OutgoingAuth and any values set here will be superseded.",
+              "description": "OutgoingAuth configures how the virtual MCP server authenticates to backends.\nWhen using the Kubernetes operator, this is populated by the converter from\nVirtualMCPServerSpec.OutgoingAuth and any values set here will be superseded.\nSee VirtualMCPServerSpec.OutgoingAuth for supported MCPExternalAuthConfig types.",
               "properties": {
                 "backends": {
                   "additionalProperties": {
@@ -4764,7 +4839,7 @@
                   ]
                 },
                 "source": {
-                  "description": "Source defines how to discover backend auth: \"inline\", \"discovered\"\n- inline: Explicit configuration in OutgoingAuth\n- discovered: Auto-discover from backend MCPServer.externalAuthConfigRef (Kubernetes only)",
+                  "description": "Source defines how to discover backend auth: \"inline\", \"discovered\"\n- inline: Explicit configuration in OutgoingAuth\n- discovered: Auto-discover from backend MCPServer, MCPRemoteProxy, and\n  MCPServerEntry externalAuthConfigRef fields (Kubernetes only)",
                   "type": "string"
                 }
               },
@@ -5283,6 +5358,19 @@
                     "null"
                   ]
                 },
+                "multiValuedClaims": {
+                  "description": "MultiValuedClaims lists JWT claim names (bare, e.g. \"scp\" or \"scope\")\nwhose value is exposed to Cedar in two normalized forms: \"claim_\u003cname\u003e\"\nas a space-delimited string and \"claimset_\u003cname\u003e\" as a Cedar Set of the\nclaim's elements. Only list claims whose elements never contain spaces,\nsuch as OAuth scopes; do not list group or role claims, because a string\nvalue is split on spaces (\"Domain Admins\" becomes \"Domain\" and \"Admins\").\nWhen Type is \"configMap\", a multi_valued_claims entry\nin the referenced ConfigMap is overridden by this field if both are set.\nThe override applies only when this list is non-empty: leaving it unset\nor setting it to an empty list keeps the ConfigMap-supplied list, so it\ncannot be used to clear multi_valued_claims from the ConfigMap.",
+                  "items": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "x-kubernetes-list-type": "atomic"
+                },
                 "roleClaimName": {
                   "description": "RoleClaimName is the JWT claim key that contains role membership for the\nprincipal. When set, the claim is extracted separately from GroupClaimName\nand both are mapped to the configured GroupEntityType. When Type is\n\"configMap\", a role_claim_name entry in the referenced ConfigMap is\noverridden by this field if both are set.",
                   "maxLength": 253,
@@ -5403,18 +5491,51 @@
             }
           ]
         },
+        "instructions": {
+          "additionalProperties": false,
+          "description": "Instructions sets the instructions clients receive in the result of a successful\ninitialize or server/discover request: the Virtual MCP server combines it with\nany instructions it produces, as mode says. Clients commonly add server\ninstructions to the model's context, so this adds policy or usage guidance\nwithout changing the server. Set this or config.instructions, not both.",
+          "properties": {
+            "mode": {
+              "default": "append",
+              "description": "Mode says how value combines with the instructions the server returns.\nreplace returns value alone. append returns the server's instructions,\na blank line, and value. prepend returns value, a blank line, and the\nserver's instructions. When the server returns no instructions, every\nmode returns value alone.",
+              "enum": [
+                "replace",
+                "append",
+                "prepend"
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "value": {
+              "description": "Value is the text that mode combines with the server's instructions.\nLeading and trailing ASCII white space (tab, LF, FF, CR, space) is\ndropped, and a value that is only such white space is rejected.",
+              "maxLength": 65536,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "outgoingAuth": {
           "additionalProperties": false,
-          "description": "OutgoingAuth configures authentication from Virtual MCP to backend MCPServers.\nThis field takes precedence over config.OutgoingAuth and should be preferred because it\nsupports Kubernetes-native secret references (SecretKeyRef, ConfigMapRef) for secure\ndynamic discovery of credentials, rather than requiring secrets to be embedded in config.",
+          "description": "OutgoingAuth configures authentication from Virtual MCP to backend resources.\nThis field takes precedence over config.OutgoingAuth and should be preferred because it\nsupports Kubernetes-native secret references (SecretKeyRef, ConfigMapRef) for secure\ndynamic discovery of credentials, rather than requiring secrets to be embedded in config.\nReferenced MCPExternalAuthConfig types supported by VirtualMCPServer are tokenExchange,\nheaderInjection, unauthenticated, awsSts, upstreamInject, xaa, and obo.\nUnsupported types are reported per backend in\nstatus.conditions with Reason: UnsupportedAuthType.",
           "properties": {
             "backends": {
               "additionalProperties": {
                 "additionalProperties": false,
-                "description": "BackendAuthConfig defines authentication configuration for a backend MCPServer",
+                "description": "BackendAuthConfig defines authentication configuration for a backend resource.",
                 "properties": {
                   "externalAuthConfigRef": {
                     "additionalProperties": false,
-                    "description": "ExternalAuthConfigRef references an MCPExternalAuthConfig resource\nOnly used when Type is \"externalAuthConfigRef\"",
+                    "description": "ExternalAuthConfigRef references an MCPExternalAuthConfig resource.\nOnly used when Type is \"externalAuthConfigRef\". Supported referenced types are\ntokenExchange, headerInjection, unauthenticated, awsSts, upstreamInject, xaa,\nand obo. Unsupported types are reported for the affected backend in\nstatus.conditions with Reason: UnsupportedAuthType.",
                     "properties": {
                       "name": {
                         "description": "Name is the name of the MCPExternalAuthConfig resource",
@@ -5455,7 +5576,7 @@
               "properties": {
                 "externalAuthConfigRef": {
                   "additionalProperties": false,
-                  "description": "ExternalAuthConfigRef references an MCPExternalAuthConfig resource\nOnly used when Type is \"externalAuthConfigRef\"",
+                  "description": "ExternalAuthConfigRef references an MCPExternalAuthConfig resource.\nOnly used when Type is \"externalAuthConfigRef\". Supported referenced types are\ntokenExchange, headerInjection, unauthenticated, awsSts, upstreamInject, xaa,\nand obo. Unsupported types are reported for the affected backend in\nstatus.conditions with Reason: UnsupportedAuthType.",
                   "properties": {
                     "name": {
                       "description": "Name is the name of the MCPExternalAuthConfig resource",
@@ -5489,7 +5610,7 @@
             },
             "source": {
               "default": "discovered",
-              "description": "Source defines how backend authentication configurations are determined\n- discovered: Automatically discover from backend's MCPServer.spec.externalAuthConfigRef\n- inline: Explicit per-backend configuration in VirtualMCPServer",
+              "description": "Source defines how backend authentication configurations are determined\n- discovered: Automatically discover from backend MCPServer, MCPRemoteProxy,\n  and MCPServerEntry externalAuthConfigRef fields\n- inline: Explicit per-backend configuration in VirtualMCPServer",
               "enum": [
                 "discovered",
                 "inline"
@@ -5744,6 +5865,10 @@
         {
           "message": "embeddingServerRef provisions a managed TEI server and cannot be combined with optimizer.embeddingProvider 'openai'; openai mode uses embeddingService directly",
           "rule": "!(has(self.embeddingServerRef) \u0026\u0026 has(self.config) \u0026\u0026 has(self.config.optimizer) \u0026\u0026 has(self.config.optimizer.embeddingProvider) \u0026\u0026 self.config.optimizer.embeddingProvider == 'openai')"
+        },
+        {
+          "message": "set instructions or config.instructions, not both",
+          "rule": "!(has(self.instructions) \u0026\u0026 has(self.config) \u0026\u0026 has(self.config.instructions))"
         },
         {
           "message": "authServerUpstreamFilter requires authServerConfig to be set",
