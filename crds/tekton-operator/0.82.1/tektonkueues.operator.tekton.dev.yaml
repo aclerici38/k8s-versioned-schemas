@@ -1,22 +1,21 @@
+---
 # Source: tekton-operator/templates/kubernetes-crds.yaml
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.18.0
-  name: manualapprovalgates.operator.tekton.dev
+  name: tektonkueues.operator.tekton.dev
   labels:
-    version: "devel"
-    operator.tekton.dev/release: "devel"
+    version: "v0.82.1"
+    operator.tekton.dev/release: "v0.82.1"
 spec:
   group: operator.tekton.dev
   names:
-    kind: ManualApprovalGate
-    listKind: ManualApprovalGateList
-    plural: manualapprovalgates
-    shortNames:
-      - mag
-    singular: manualapprovalgate
+    kind: TektonKueue
+    listKind: TektonKueueList
+    plural: tektonkueues
+    singular: tektonkueue
   scope: Cluster
   versions:
     - additionalPrinterColumns:
@@ -32,7 +31,7 @@ spec:
       name: v1alpha1
       schema:
         openAPIV3Schema:
-          description: ManualApprovalGate is the Schema for the ManualApprovalGate API
+          description: TektonKueue is the Schema for the TektonKueue API
           properties:
             apiVersion:
               description: |-
@@ -53,10 +52,51 @@ spec:
               type: object
             spec:
               properties:
-                networkPolicy:
+                config.yaml:
                   description: |-
-                    NetworkPolicy configures NetworkPolicy creation for the controller
-                    and webhook workloads deployed by ManualApprovalGate.
+                    This holds the config data from tekton-kueue. ConfigMap in tekton-kueue is loaded as config.yaml so we need to
+                    match the key here.
+                  properties:
+                    cel:
+                      description: CEL contains optional CEL expressions for dynamic PipelineRun mutation.
+                      properties:
+                        expressions:
+                          items:
+                            type: string
+                          type: array
+                      type: object
+                    multiKueueOverride:
+                      description: |-
+                        MultiKueueOverride, when true, sets the PipelineRun's managedBy field
+                        to "kueue.x-k8s.io/multikueue", enabling Kueue to dispatch the
+                        PipelineRun to a remote worker cluster.
+                      type: boolean
+                    queueName:
+                      description: |-
+                        QueueName is the Kueue LocalQueue that PipelineRuns are assigned to.
+                        This is set as the "kueue.x-k8s.io/queue-name" label on each PipelineRun.
+                      type: string
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                disabled:
+                  description: enable or disable TektonKueue Component
+                  type: boolean
+                fleet-manager:
+                  default: manual
+                  description: FleetManager selects how worker clusters are connected to MultiKueue.
+                  enum:
+                    - manual
+                    - acm
+                  type: string
+                multi-cluster-disabled:
+                  type: boolean
+                multi-cluster-role:
+                  description: |-
+                    MultiClusterRole Define the role of current cluster in multi-cluster environment. The MultiClusterRole
+                    can be one of Hub or Spoke
+                  type: string
+                networkPolicy:
+                  description: NetworkPolicyConfig configures NetworkPolicy creation for a Tekton component.
                   properties:
                     disabled:
                       description: |-
@@ -555,9 +595,14 @@ spec:
                 targetNamespace:
                   description: TargetNamespace is where resources will be installed
                   type: string
+              required:
+                - config.yaml
+                - disabled
+                - multi-cluster-disabled
+                - multi-cluster-role
               type: object
             status:
-              description: ManualApprovalGateStatus defines the observed state of ManualApprovalGate
+              description: TektonKueueStatus defines the observed state of TektonKueue
               properties:
                 annotations:
                   additionalProperties:
@@ -608,8 +653,8 @@ spec:
                     ObservedGeneration is the 'Generation' of the Service that
                     was last processed by the controller.
                   type: integer
-                tektonInstallerSet:
-                  description: The current installer set name for ManualApprovalGate
+                tekton-kueue:
+                  description: The current installer set name for TektonKueue
                   type: string
                 version:
                   description: The version of the installed release
