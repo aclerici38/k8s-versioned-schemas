@@ -25,6 +25,122 @@
       "additionalProperties": false,
       "description": "The desired behavior of this APIPortal.",
       "properties": {
+        "allowedApiCatalogItems": {
+          "additionalProperties": false,
+          "description": "AllowedAPICatalogItems limits the APICatalogItems that can attach to this APIPortal.\nIf not set, only the APICatalogItems of the namespace of this APIPortal can attach to it.",
+          "properties": {
+            "namespaces": {
+              "additionalProperties": false,
+              "description": "Namespaces indicates the namespaces from which APICatalogItems can attach to this APIPortal.",
+              "properties": {
+                "from": {
+                  "default": "Same",
+                  "description": "From indicates where this APIPortal selects APICatalogItems. Possible values are:\n\n* All: APICatalogItems in all namespaces can attach to this APIPortal.\n* Selector: APICatalogItems in the namespaces that Selector matches, or that Names lists,\n  can attach to this APIPortal.\n* Same: only APICatalogItems in the namespace of this APIPortal can attach to it.\n\nAn empty From means \"Same\".",
+                  "enum": [
+                    "All",
+                    "Selector",
+                    "Same"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "names": {
+                  "description": "Names lists the namespaces from which APICatalogItems can attach to this APIPortal.\nSetting this field requires From to be \"Selector\".\nThese namespaces come in addition to the namespaces that Selector matches.\nEach name must be unique.",
+                  "items": {
+                    "maxLength": 63,
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "x-kubernetes-list-type": "set"
+                },
+                "selector": {
+                  "additionalProperties": false,
+                  "description": "Selector matches the namespaces from which APICatalogItems can attach to this APIPortal.\nSetting this field requires From to be \"Selector\".\nAn empty Selector matches all the namespaces.\nAn unset Selector matches no namespace, so Names must then list at least one.",
+                  "properties": {
+                    "matchExpressions": {
+                      "description": "matchExpressions is a list of label selector requirements. The requirements are ANDed.",
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "A label selector requirement is a selector that contains values, a key, and an operator that\nrelates the key and values.",
+                        "properties": {
+                          "key": {
+                            "description": "key is the label key that the selector applies to.",
+                            "type": "string"
+                          },
+                          "operator": {
+                            "description": "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.",
+                            "type": "string"
+                          },
+                          "values": {
+                            "description": "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "x-kubernetes-list-type": "atomic"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "operator"
+                        ],
+                        "type": "object"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "x-kubernetes-list-type": "atomic"
+                    },
+                    "matchLabels": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.",
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-map-type": "atomic"
+                }
+              },
+              "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "selector or names is required when from is Selector",
+                  "rule": "!(has(self.from) \u0026\u0026 self.from == 'Selector') || has(self.selector) || has(self.names)"
+                },
+                {
+                  "message": "selector and names can only be set when from is Selector",
+                  "rule": "(has(self.from) \u0026\u0026 self.from == 'Selector') || (!has(self.selector) \u0026\u0026 !has(self.names))"
+                }
+              ]
+            }
+          },
+          "required": [
+            "namespaces"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "auth": {
           "additionalProperties": false,
           "description": "Auth references the APIPortalAuth resource for authentication configuration.",
@@ -264,6 +380,32 @@
           },
           "type": [
             "object",
+            "null"
+          ]
+        },
+        "resolvedApiCatalogItems": {
+          "description": "ResolvedAPICatalogItems is the list of APICatalogItems that are attached to this APIPortal.",
+          "items": {
+            "additionalProperties": false,
+            "description": "ResolvedAPICatalogItemReference references a resolved APICatalogItem.",
+            "properties": {
+              "name": {
+                "description": "Name of the APICatalogItem.",
+                "type": "string"
+              },
+              "namespace": {
+                "description": "Namespace of the APICatalogItem.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "namespace"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
