@@ -23,6 +23,50 @@
     "spec": {
       "additionalProperties": false,
       "properties": {
+        "clientCertificate": {
+          "additionalProperties": false,
+          "description": "ClientCertificate requests the operator to issue an x509 client certificate for this user, for an\napplication to connect with. The referenced MongoDB resource must use operator-managed\ncertificates (spec.security.managedCertificate) and x509 authentication, and must be in the\nsame namespace as this user. The field's presence turns the request on, clientCertificate: {} uses\nthe defaults. The username is the minted certificate's subject, which the operator derives and reports\nin status.username.",
+          "properties": {
+            "subject": {
+              "additionalProperties": false,
+              "description": "Subject of the requested certificate. The username is derived from it. Defaults:\ncommonName is the MongoDBUser name, organizations is \u003cresource\u003e-app-client and\norganizationalUnits is the namespace. It must differ from the mongodb deployment's membership\nsubject in organizations or organizationalUnits, or mongod treats the user as a cluster member.",
+              "properties": {
+                "commonName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "organizationalUnits": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "organizations": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "connectionStringDatabase": {
           "description": "ConnectionStringDatabase is an optional database name for the connection string URI path\n(e.g. .../myapp?...). When unset, the URI path is omitted and which database is used\ndepends on the connecting client.",
           "type": [
@@ -105,18 +149,61 @@
           ]
         },
         "username": {
-          "type": "string"
+          "description": "Username is the name of the user. Mutually exclusive with clientCertificate: the username of an\nx509 user is the subject of its certificate, for example CN=my-app,OU=my-namespace,O=my-rs-app-client,\nwhich the operator derives and reports in status.username.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "db",
-        "username"
+        "db"
       ],
-      "type": "object"
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "spec.username is required unless spec.clientCertificate is set",
+          "rule": "has(self.clientCertificate) || (has(self.username) \u0026\u0026 size(self.username) \u003e 0)"
+        },
+        {
+          "message": "spec.username and spec.clientCertificate are mutually exclusive: the username of an x509 user is the certificate subject, which the operator derives",
+          "rule": "!has(self.clientCertificate) || !has(self.username) || size(self.username) == 0"
+        },
+        {
+          "message": "spec.clientCertificate requires spec.db to be $external: the user authenticates with its x509 certificate",
+          "rule": "!has(self.clientCertificate) || self.db == '$external'"
+        },
+        {
+          "message": "spec.clientCertificate and spec.passwordSecretKeyRef are mutually exclusive: the user authenticates with its x509 certificate",
+          "rule": "!has(self.clientCertificate) || !has(self.passwordSecretKeyRef) || !has(self.passwordSecretKeyRef.name) || size(self.passwordSecretKeyRef.name) == 0"
+        }
+      ]
     },
     "status": {
       "additionalProperties": false,
       "properties": {
+        "clientCertificate": {
+          "additionalProperties": false,
+          "description": "ClientCertificate tells an application where to find what it needs to connect, when\nspec.clientCertificate is set.",
+          "properties": {
+            "secretName": {
+              "description": "SecretName is the kubernetes.io/tls Secret with the client certificate and key (tls.crt, tls.key).",
+              "type": "string"
+            },
+            "serverCAConfigMapName": {
+              "description": "ServerCAConfigMapName is the ConfigMap with the CA that verifies the deployment's server\ncertificates (key ca-pem). The operator keeps it up to date.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "secretName",
+            "serverCAConfigMapName"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "db": {
           "type": "string"
         },

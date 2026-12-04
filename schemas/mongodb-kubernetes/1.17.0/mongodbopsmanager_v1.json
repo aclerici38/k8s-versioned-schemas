@@ -1226,6 +1226,7 @@
             },
             "security": {
               "additionalProperties": false,
+              "description": "security.managedCertificate.subjects is immutable once the managedCertificate block is in place:\nmongod recognises the members of a deployment by the subject of their certificates, and the\noperator replaces the certificates one pod at a time, so a change leaves members carrying the old\nsubject and members carrying the new one in the same deployment, and they stop recognising each\nother.",
               "properties": {
                 "authentication": {
                   "additionalProperties": false,
@@ -1555,6 +1556,396 @@
                     "null"
                   ]
                 },
+                "managedCertificate": {
+                  "additionalProperties": false,
+                  "description": "ManagedCertificate makes the operator create and own the cert-manager\nCertificate(s) for every cert a resource needs (member/server TLS, the\ninternal-cluster clusterfile when x509 internal auth is used, and the agent\ncert), so users do not hand-craft any certificate Secrets. Certificates are\ngrouped into two categories, server (serverAuth) and client (clientAuth).\nEach signed either by a user-configured issuer (managedCertificate.server\nor managedCertificate.client) or, when no issuer is given, by an operator-managed\nself-signed CA. Setting managedCertificate enables TLS on its own\n(no need to also set security.tls.enabled) and is mutually exclusive with\nsecurity.certsSecretPrefix.",
+                  "properties": {
+                    "client": {
+                      "additionalProperties": false,
+                      "description": "Client configures signing and trust for the clientAuth certificates. Omit the\nblock, or omit its issuerRef, to have the operator sign the client certs with\nits own self-signed CA. When you do set client.issuerRef, the issuer must be\nable to issue certificates with the clientAuth EKU; if it does\nnot emit its CA in the issued secret's ca.crt, supply that CA via client.ca.",
+                      "properties": {
+                        "additionalTrustedCAs": {
+                          "description": "AdditionalTrustedCAs adds extra CA certificates to a category's trust bundle\n(server certs are validated against one bundle, client certs against the other).\nThe operator issues no certs from these; used to trust extra client/application\nCAs and to widen trust during a CA rotation.",
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                                "type": "string"
+                              },
+                              "kind": {
+                                "description": "Kind is the source object type.",
+                                "enum": [
+                                  "ConfigMap",
+                                  "Secret"
+                                ],
+                                "type": "string"
+                              },
+                              "name": {
+                                "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "kind",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          "type": [
+                            "array",
+                            "null"
+                          ]
+                        },
+                        "ca": {
+                          "additionalProperties": false,
+                          "description": "CA supplies a category's (client/server) CA trust bundle, used only when issuerRef\nis set but the issuer does not emit its CA in the issued secret's ca.crt (e.g. a public/ACME\nserver issuer).",
+                          "properties": {
+                            "key": {
+                              "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "Kind is the source object type.",
+                              "enum": [
+                                "ConfigMap",
+                                "Secret"
+                              ],
+                              "type": "string"
+                            },
+                            "name": {
+                              "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "kind",
+                            "name"
+                          ],
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "duration": {
+                          "description": "Duration is the requested lifetime of a category's leaf certificates (not the\nCA). When unset, defaults to 90 days.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "issuerRef": {
+                          "additionalProperties": false,
+                          "description": "IssuerRef is the cert-manager Issuer/ClusterIssuer that signs a category's\ncerts. Omit to have the operator provision a self-signed CA and sign a\ncategory (client or server) certs itself.",
+                          "properties": {
+                            "kind": {
+                              "default": "Issuer",
+                              "description": "Kind of the issuer, either Issuer (namespaced) or ClusterIssuer.\nDefaults to Issuer.",
+                              "enum": [
+                                "Issuer",
+                                "ClusterIssuer"
+                              ],
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "name": {
+                              "description": "Name of the issuer.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "renewBefore": {
+                          "description": "RenewBefore is how long before expiry cert-manager renews a category's leaf\ncertificates. When unset, defaults to 1/3 of duration.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "x-kubernetes-validations": [
+                        {
+                          "message": "security.managedCertificate.*.ca is only used with issuerRef, it supplies the CA trust bundle when the issuer does not emit its CA in the issued secret's ca.crt. Set issuerRef, or remove ca",
+                          "rule": "!has(self.ca) || (has(self.issuerRef) \u0026\u0026 size(self.issuerRef.name) \u003e 0)"
+                        }
+                      ]
+                    },
+                    "server": {
+                      "additionalProperties": false,
+                      "description": "Server configures signing and trust for the serverAuth certificates.\nOmit the block, or omit its issuerRef, to have the operator sign the server\ncerts with its own self-signed CA.",
+                      "properties": {
+                        "additionalTrustedCAs": {
+                          "description": "AdditionalTrustedCAs adds extra CA certificates to a category's trust bundle\n(server certs are validated against one bundle, client certs against the other).\nThe operator issues no certs from these; used to trust extra client/application\nCAs and to widen trust during a CA rotation.",
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                                "type": "string"
+                              },
+                              "kind": {
+                                "description": "Kind is the source object type.",
+                                "enum": [
+                                  "ConfigMap",
+                                  "Secret"
+                                ],
+                                "type": "string"
+                              },
+                              "name": {
+                                "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "kind",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          "type": [
+                            "array",
+                            "null"
+                          ]
+                        },
+                        "ca": {
+                          "additionalProperties": false,
+                          "description": "CA supplies a category's (client/server) CA trust bundle, used only when issuerRef\nis set but the issuer does not emit its CA in the issued secret's ca.crt (e.g. a public/ACME\nserver issuer).",
+                          "properties": {
+                            "key": {
+                              "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "Kind is the source object type.",
+                              "enum": [
+                                "ConfigMap",
+                                "Secret"
+                              ],
+                              "type": "string"
+                            },
+                            "name": {
+                              "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "kind",
+                            "name"
+                          ],
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "duration": {
+                          "description": "Duration is the requested lifetime of a category's leaf certificates (not the\nCA). When unset, defaults to 90 days.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "issuerRef": {
+                          "additionalProperties": false,
+                          "description": "IssuerRef is the cert-manager Issuer/ClusterIssuer that signs a category's\ncerts. Omit to have the operator provision a self-signed CA and sign a\ncategory (client or server) certs itself.",
+                          "properties": {
+                            "kind": {
+                              "default": "Issuer",
+                              "description": "Kind of the issuer, either Issuer (namespaced) or ClusterIssuer.\nDefaults to Issuer.",
+                              "enum": [
+                                "Issuer",
+                                "ClusterIssuer"
+                              ],
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "name": {
+                              "description": "Name of the issuer.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "renewBefore": {
+                          "description": "RenewBefore is how long before expiry cert-manager renews a category's leaf\ncertificates. When unset, defaults to 1/3 of duration.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "x-kubernetes-validations": [
+                        {
+                          "message": "security.managedCertificate.*.ca is only used with issuerRef, it supplies the CA trust bundle when the issuer does not emit its CA in the issued secret's ca.crt. Set issuerRef, or remove ca",
+                          "rule": "!has(self.ca) || (has(self.issuerRef) \u0026\u0026 size(self.issuerRef.name) \u003e 0)"
+                        }
+                      ]
+                    },
+                    "subjects": {
+                      "additionalProperties": false,
+                      "description": "Subjects overrides the operator-computed X509 subjects. It is configurable by\ncertificate identity (not by server/client category) because even diff category\nof certs can have same membership. For example the member (server) cert and\nclusterFile (client) cert should hold the same subject so that it can be treated\nas peer.",
+                      "properties": {
+                        "agent": {
+                          "additionalProperties": false,
+                          "description": "Agent is the automation agent cert's subject. It must differ from Membership in\nat least one of organizations/organizationalUnits attributes, or mongod treats the\nagent as a cluster peer and auth breaks. The operator registers the $external user\nfrom the issued cert's actual subject.",
+                          "properties": {
+                            "commonName": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "countries": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "localities": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "organizationalUnits": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "organizations": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "provinces": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            }
+                          },
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "membership": {
+                          "additionalProperties": false,
+                          "description": "Membership is the shared subject of the member (server) certificate in every\ninternal authentication mode, and of the internal-cluster clusterfile cert when\ninternal auth is x509. A single field so the two always match, mongod recognizes\ncluster peers by comparing subject O/OU.",
+                          "properties": {
+                            "commonName": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "countries": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "localities": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "organizationalUnits": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "organizations": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            },
+                            "provinces": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ]
+                            }
+                          },
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "roleRefs": {
                   "items": {
                     "additionalProperties": false,
@@ -1749,6 +2140,18 @@
                 {
                   "message": "At most one of roles or roleRefs can be non-empty",
                   "rule": "!(has(self.roles) \u0026\u0026 has(self.roleRefs)) || !(self.roles.size() \u003e 0 \u0026\u0026 self.roleRefs.size() \u003e 0)"
+                },
+                {
+                  "message": "security.certsSecretPrefix and security.managedCertificate are mutually exclusive",
+                  "rule": "!(has(self.certsSecretPrefix) \u0026\u0026 self.certsSecretPrefix.size() \u003e 0 \u0026\u0026 has(self.managedCertificate))"
+                },
+                {
+                  "message": "security.tls.ca and security.managedCertificate are mutually exclusive: with operator-managed certificates the operator supplies the CA bundle.",
+                  "rule": "!(has(self.tls) \u0026\u0026 has(self.tls.ca) \u0026\u0026 self.tls.ca.size() \u003e 0 \u0026\u0026 has(self.managedCertificate))"
+                },
+                {
+                  "message": "security.managedCertificate.subjects field is immutable it cannot change once the managedCertificate block is in place.",
+                  "rule": "!has(oldSelf.managedCertificate) || !has(self.managedCertificate) || (has(self.managedCertificate.subjects) == has(oldSelf.managedCertificate.subjects) \u0026\u0026 (!has(self.managedCertificate.subjects) || self.managedCertificate.subjects == oldSelf.managedCertificate.subjects))"
                 }
               ]
             },
@@ -2020,6 +2423,191 @@
                 "null"
               ]
             },
+            "managedCertificate": {
+              "additionalProperties": false,
+              "description": "ManagedCertificate makes the operator create and own the cert-manager\nCertificate for the queryable backup daemon, and the derived queryable.pem Secret.",
+              "properties": {
+                "additionalTrustedCAs": {
+                  "description": "AdditionalTrustedCAs adds extra CA certificates to a category's trust bundle\n(server certs are validated against one bundle, client certs against the other).\nThe operator issues no certs from these; used to trust extra client/application\nCAs and to widen trust during a CA rotation.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "Kind is the source object type.",
+                        "enum": [
+                          "ConfigMap",
+                          "Secret"
+                        ],
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "kind",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "ca": {
+                  "additionalProperties": false,
+                  "description": "CA supplies a category's (client/server) CA trust bundle, used only when issuerRef\nis set but the issuer does not emit its CA in the issued secret's ca.crt (e.g. a public/ACME\nserver issuer).",
+                  "properties": {
+                    "key": {
+                      "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "Kind is the source object type.",
+                      "enum": [
+                        "ConfigMap",
+                        "Secret"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "kind",
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "duration": {
+                  "description": "Duration is the requested lifetime of a category's leaf certificates (not the\nCA). When unset, defaults to 90 days.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "issuerRef": {
+                  "additionalProperties": false,
+                  "description": "IssuerRef is the cert-manager Issuer/ClusterIssuer that signs a category's\ncerts. Omit to have the operator provision a self-signed CA and sign a\ncategory (client or server) certs itself.",
+                  "properties": {
+                    "kind": {
+                      "default": "Issuer",
+                      "description": "Kind of the issuer, either Issuer (namespaced) or ClusterIssuer.\nDefaults to Issuer.",
+                      "enum": [
+                        "Issuer",
+                        "ClusterIssuer"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "description": "Name of the issuer.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "renewBefore": {
+                  "description": "RenewBefore is how long before expiry cert-manager renews a category's leaf\ncertificates. When unset, defaults to 1/3 of duration.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "description": "Subject overrides the operator-computed X509 subject, for issuers that enforce a DN policy.",
+                  "properties": {
+                    "commonName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "countries": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "localities": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "organizationalUnits": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "organizations": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "provinces": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ],
+              "x-kubernetes-validations": [
+                {
+                  "message": "security.managedCertificate.*.ca is only used with issuerRef, it supplies the CA trust bundle when the issuer does not emit its CA in the issued secret's ca.crt. Set issuerRef, or remove ca",
+                  "rule": "!has(self.ca) || (has(self.issuerRef) \u0026\u0026 size(self.issuerRef.name) \u003e 0)"
+                }
+              ]
+            },
             "members": {
               "description": "Members indicate the number of backup daemon pods to create.",
               "minimum": 1,
@@ -2097,6 +2685,7 @@
               "description": "QueryableBackupSecretRef references the secret which contains the pem file which is used\nfor queryable backup. This will be mounted into the Ops Manager pod.",
               "properties": {
                 "name": {
+                  "maxLength": 253,
                   "type": "string"
                 }
               },
@@ -2214,14 +2803,40 @@
                     "type": "string"
                   },
                   "objectLockEnabled": {
-                    "description": "ObjectLockEnabled indicates whether S3 Object Lock is enabled for the bucket.\nThis should be enabled to leverage Immutable Backups.",
+                    "description": "ObjectLockEnabled indicates whether S3 Object Lock is enabled for the bucket.\nThis should be enabled to leverage Immutable Backups.\nDeprecated: Ops Manager 8.0.28+ (8.0.x) and 9.0.2+ read the S3 Object Lock settings\nfrom the bucket, so this field is not sent to those versions. Use portableBackupEnabled instead.",
                     "type": [
                       "boolean",
                       "null"
                     ]
                   },
+                  "objectRetentionDays": {
+                    "description": "ObjectRetentionDays is the number of days backup objects must be retained in S3\nbefore deletion is allowed. Requires ObjectLockEnabled.\nDeprecated: Ops Manager 8.0.28+ (8.0.x) and 9.0.2+ read the retention settings\nfrom the bucket's default retention rule, so this field is not sent to those versions.",
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "objectRetentionMode": {
+                    "description": "ObjectRetentionMode is the S3 Object Lock retention mode applied to backup objects.\nRequires ObjectLockEnabled.\nDeprecated: Ops Manager 8.0.28+ (8.0.x) and 9.0.2+ read the retention settings\nfrom the bucket's default retention rule, so this field is not sent to those versions.",
+                    "enum": [
+                      "GOVERNANCE",
+                      "COMPLIANCE"
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "pathStyleAccessEnabled": {
                     "type": "boolean"
+                  },
+                  "portableBackupEnabled": {
+                    "description": "PortableBackupEnabled opts this store into portable backups, which replace Immutable\nBackups. Portable backups require S3 Object Lock to be enabled on the bucket and the\nbrs.immutableBackupEnabled Ops Manager setting. Once enabled, it cannot be disabled.\nCan be configured only for Ops Manager 8.0.28+ (8.0.x) or 9.0.2+.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "s3BucketEndpoint": {
                     "type": "string"
@@ -2240,6 +2855,7 @@
                     "description": "S3SecretRef is the secret that contains the AWS credentials used to access S3\nIt is optional because the credentials can be provided via AWS IRSA",
                     "properties": {
                       "name": {
+                        "maxLength": 253,
                         "type": "string"
                       }
                     },
@@ -2258,7 +2874,17 @@
                   "s3BucketEndpoint",
                   "s3BucketName"
                 ],
-                "type": "object"
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "'objectRetentionDays' and 'objectRetentionMode' must be specified together",
+                    "rule": "has(self.objectRetentionDays) == has(self.objectRetentionMode)"
+                  },
+                  {
+                    "message": "'objectRetentionDays' and 'objectRetentionMode' require 'objectLockEnabled' to be enabled",
+                    "rule": "(!has(self.objectRetentionDays) \u0026\u0026 !has(self.objectRetentionMode)) || (has(self.objectLockEnabled) \u0026\u0026 self.objectLockEnabled)"
+                  }
+                ]
               },
               "type": [
                 "array",
@@ -2370,14 +2996,40 @@
                     "type": "string"
                   },
                   "objectLockEnabled": {
-                    "description": "ObjectLockEnabled indicates whether S3 Object Lock is enabled for the bucket.\nThis should be enabled to leverage Immutable Backups.",
+                    "description": "ObjectLockEnabled indicates whether S3 Object Lock is enabled for the bucket.\nThis should be enabled to leverage Immutable Backups.\nDeprecated: Ops Manager 8.0.28+ (8.0.x) and 9.0.2+ read the S3 Object Lock settings\nfrom the bucket, so this field is not sent to those versions. Use portableBackupEnabled instead.",
                     "type": [
                       "boolean",
                       "null"
                     ]
                   },
+                  "objectRetentionDays": {
+                    "description": "ObjectRetentionDays is the number of days backup objects must be retained in S3\nbefore deletion is allowed. Requires ObjectLockEnabled.\nDeprecated: Ops Manager 8.0.28+ (8.0.x) and 9.0.2+ read the retention settings\nfrom the bucket's default retention rule, so this field is not sent to those versions.",
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "objectRetentionMode": {
+                    "description": "ObjectRetentionMode is the S3 Object Lock retention mode applied to backup objects.\nRequires ObjectLockEnabled.\nDeprecated: Ops Manager 8.0.28+ (8.0.x) and 9.0.2+ read the retention settings\nfrom the bucket's default retention rule, so this field is not sent to those versions.",
+                    "enum": [
+                      "GOVERNANCE",
+                      "COMPLIANCE"
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "pathStyleAccessEnabled": {
                     "type": "boolean"
+                  },
+                  "portableBackupEnabled": {
+                    "description": "PortableBackupEnabled opts this store into portable backups, which replace Immutable\nBackups. Portable backups require S3 Object Lock to be enabled on the bucket and the\nbrs.immutableBackupEnabled Ops Manager setting. Once enabled, it cannot be disabled.\nCan be configured only for Ops Manager 8.0.28+ (8.0.x) or 9.0.2+.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "s3BucketEndpoint": {
                     "type": "string"
@@ -2396,6 +3048,7 @@
                     "description": "S3SecretRef is the secret that contains the AWS credentials used to access S3\nIt is optional because the credentials can be provided via AWS IRSA",
                     "properties": {
                       "name": {
+                        "maxLength": 253,
                         "type": "string"
                       }
                     },
@@ -2414,7 +3067,17 @@
                   "s3BucketEndpoint",
                   "s3BucketName"
                 ],
-                "type": "object"
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "'objectRetentionDays' and 'objectRetentionMode' must be specified together",
+                    "rule": "has(self.objectRetentionDays) == has(self.objectRetentionMode)"
+                  },
+                  {
+                    "message": "'objectRetentionDays' and 'objectRetentionMode' require 'objectLockEnabled' to be enabled",
+                    "rule": "(!has(self.objectRetentionDays) \u0026\u0026 !has(self.objectRetentionMode)) || (has(self.objectLockEnabled) \u0026\u0026 self.objectLockEnabled)"
+                  }
+                ]
               },
               "type": [
                 "array",
@@ -2473,6 +3136,12 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "backup.queryableBackupSecretRef and backup.managedCertificate are mutually exclusive",
+              "rule": "!(has(self.queryableBackupSecretRef) \u0026\u0026 has(self.queryableBackupSecretRef.name) \u0026\u0026 self.queryableBackupSecretRef.name.size() \u003e 0 \u0026\u0026 has(self.managedCertificate))"
+            }
           ]
         },
         "clusterDomain": {
@@ -2781,7 +3450,8 @@
             "kind": {
               "description": "Kind of the referenced resource.",
               "enum": [
-                "MongoDB"
+                "MongoDB",
+                "MongoDBMultiCluster"
               ],
               "type": "string"
             },
@@ -2939,6 +3609,99 @@
             "null"
           ]
         },
+        "license": {
+          "additionalProperties": false,
+          "description": "License manages the Ops Manager license and its release receipts.",
+          "properties": {
+            "releaseReceiptsPolicy": {
+              "default": "OnlyListed",
+              "description": "ReleaseReceiptsPolicy picks which released licenses get a receipt.\nOnlyListed covers the licenses in releasedLicenses.\nAutomatic also covers every license the operator releases.",
+              "enum": [
+                "OnlyListed",
+                "Automatic"
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "releasedLicenses": {
+              "description": "ReleasedLicenses lists the Secrets of released licenses to write a receipt for,\ninto a Secret named \u003clicenseSecret\u003e-\u003cartifactId\u003e-release-receipt. Listing a license never releases it.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "secretRef": {
+                    "additionalProperties": false,
+                    "description": "SecretRef names a Secret that holds the released license.",
+                    "properties": {
+                      "name": {
+                        "maxLength": 253,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "secretRef"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "spec.license.releasedLicenses[].secretRef.name must not be empty",
+                    "rule": "size(self.secretRef.name) \u003e 0"
+                  }
+                ]
+              },
+              "maxItems": 16,
+              "type": [
+                "array",
+                "null"
+              ],
+              "x-kubernetes-list-type": "atomic",
+              "x-kubernetes-validations": [
+                {
+                  "message": "releasedLicenses secretRef names must be unique",
+                  "rule": "self.all(x, self.filter(y, y.secretRef.name == x.secretRef.name).size() == 1)"
+                }
+              ]
+            },
+            "secretRef": {
+              "additionalProperties": false,
+              "description": "SecretRef names the Secret that holds the signed license under the \"license\" key.\nThe operator installs it, and releases it when secretRef is removed.",
+              "properties": {
+                "name": {
+                  "maxLength": 253,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "secretRef must not also be listed in releasedLicenses",
+              "rule": "!has(self.secretRef) || !has(self.releasedLicenses) || !self.releasedLicenses.exists(r, r.secretRef.name == self.secretRef.name)"
+            },
+            {
+              "message": "spec.license.secretRef.name must not be empty",
+              "rule": "!has(self.secretRef) || size(self.secretRef.name) \u003e 0"
+            }
+          ]
+        },
         "logging": {
           "additionalProperties": false,
           "properties": {
@@ -3004,6 +3767,191 @@
                 "null"
               ]
             },
+            "managedCertificate": {
+              "additionalProperties": false,
+              "description": "ManagedCertificate makes the operator create and own the cert-manager\nCertificate for the Ops Manager app server, and the derived CA bundle.\nSetting it enables TLS on its own.",
+              "properties": {
+                "additionalTrustedCAs": {
+                  "description": "AdditionalTrustedCAs adds extra CA certificates to a category's trust bundle\n(server certs are validated against one bundle, client certs against the other).\nThe operator issues no certs from these; used to trust extra client/application\nCAs and to widen trust during a CA rotation.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "Kind is the source object type.",
+                        "enum": [
+                          "ConfigMap",
+                          "Secret"
+                        ],
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "kind",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "ca": {
+                  "additionalProperties": false,
+                  "description": "CA supplies a category's (client/server) CA trust bundle, used only when issuerRef\nis set but the issuer does not emit its CA in the issued secret's ca.crt (e.g. a public/ACME\nserver issuer).",
+                  "properties": {
+                    "key": {
+                      "description": "Key within the ConfigMap/Secret holding the PEM CA certificate — e.g.\ntls.crt for a cert-manager CA issuer's backing Secret, or ca.crt.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "Kind is the source object type.",
+                      "enum": [
+                        "ConfigMap",
+                        "Secret"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Name of the ConfigMap or Secret holding the CA certificate.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "kind",
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "duration": {
+                  "description": "Duration is the requested lifetime of a category's leaf certificates (not the\nCA). When unset, defaults to 90 days.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "issuerRef": {
+                  "additionalProperties": false,
+                  "description": "IssuerRef is the cert-manager Issuer/ClusterIssuer that signs a category's\ncerts. Omit to have the operator provision a self-signed CA and sign a\ncategory (client or server) certs itself.",
+                  "properties": {
+                    "kind": {
+                      "default": "Issuer",
+                      "description": "Kind of the issuer, either Issuer (namespaced) or ClusterIssuer.\nDefaults to Issuer.",
+                      "enum": [
+                        "Issuer",
+                        "ClusterIssuer"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "description": "Name of the issuer.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "renewBefore": {
+                  "description": "RenewBefore is how long before expiry cert-manager renews a category's leaf\ncertificates. When unset, defaults to 1/3 of duration.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "description": "Subject overrides the operator-computed X509 subject, for issuers that enforce a DN policy.",
+                  "properties": {
+                    "commonName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "countries": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "localities": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "organizationalUnits": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "organizations": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "provinces": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ],
+              "x-kubernetes-validations": [
+                {
+                  "message": "security.managedCertificate.*.ca is only used with issuerRef, it supplies the CA trust bundle when the issuer does not emit its CA in the issued secret's ca.crt. Set issuerRef, or remove ca",
+                  "rule": "!has(self.ca) || (has(self.issuerRef) \u0026\u0026 size(self.issuerRef.name) \u003e 0)"
+                }
+              ]
+            },
             "tls": {
               "additionalProperties": false,
               "properties": {
@@ -3038,6 +3986,20 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "security.certsSecretPrefix and security.managedCertificate are mutually exclusive",
+              "rule": "!(has(self.certsSecretPrefix) \u0026\u0026 self.certsSecretPrefix.size() \u003e 0 \u0026\u0026 has(self.managedCertificate))"
+            },
+            {
+              "message": "security.tls.secretRef and security.managedCertificate are mutually exclusive",
+              "rule": "!(has(self.tls) \u0026\u0026 has(self.tls.secretRef) \u0026\u0026 has(self.tls.secretRef.name) \u0026\u0026 self.tls.secretRef.name.size() \u003e 0 \u0026\u0026 has(self.managedCertificate))"
+            },
+            {
+              "message": "security.tls.ca and security.managedCertificate are mutually exclusive",
+              "rule": "!(has(self.tls) \u0026\u0026 has(self.tls.ca) \u0026\u0026 self.tls.ca.size() \u003e 0 \u0026\u0026 has(self.managedCertificate))"
+            }
           ]
         },
         "statefulSet": {
@@ -3106,6 +4068,10 @@
       "type": "object",
       "x-kubernetes-validations": [
         {
+          "message": "topology does not match between the current AppDB and the external AppDB",
+          "rule": "!has(self.externalApplicationDatabaseRef) || !has(oldSelf.applicationDatabase) || (self.externalApplicationDatabaseRef.kind == 'MongoDBMultiCluster' ? (has(oldSelf.applicationDatabase.topology) \u0026\u0026 oldSelf.applicationDatabase.topology == 'MultiCluster') : !(has(oldSelf.applicationDatabase.topology) \u0026\u0026 oldSelf.applicationDatabase.topology == 'MultiCluster'))"
+        },
+        {
           "message": "at least one of spec.applicationDatabase or spec.externalApplicationDatabaseRef must be set",
           "rule": "has(self.applicationDatabase) || has(self.externalApplicationDatabaseRef)"
         }
@@ -3127,6 +4093,82 @@
               "required": [
                 "statusName"
               ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "certificateRenewals": {
+              "additionalProperties": false,
+              "description": "CertificateRenewals reports the next automatic renewal of the operator-managed leaf certificates,\nper category. Set only with spec.security.managedCertificate.",
+              "properties": {
+                "client": {
+                  "additionalProperties": false,
+                  "description": "Client is the soonest upcoming renewal among the client-category (clientAuth) leaf certificates.",
+                  "properties": {
+                    "name": {
+                      "description": "Name of the soonest-renewing Certificate in this category.",
+                      "type": "string"
+                    },
+                    "notAfter": {
+                      "description": "NotAfter is that certificate's expiry.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "renewalTime": {
+                      "description": "RenewalTime is when cert-manager renews it, which is when the members roll onto the new certificate.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "server": {
+                  "additionalProperties": false,
+                  "description": "Server is the soonest upcoming renewal among the server-category (serverAuth) leaf certificates.",
+                  "properties": {
+                    "name": {
+                      "description": "Name of the soonest-renewing Certificate in this category.",
+                      "type": "string"
+                    },
+                    "notAfter": {
+                      "description": "NotAfter is that certificate's expiry.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "renewalTime": {
+                      "description": "RenewalTime is when cert-manager renews it, which is when the members roll onto the new certificate.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
               "type": [
                 "object",
                 "null"
@@ -3448,6 +4490,82 @@
         "backup": {
           "additionalProperties": false,
           "properties": {
+            "certificateRenewals": {
+              "additionalProperties": false,
+              "description": "CertificateRenewals reports the next automatic renewal of the operator-managed leaf certificates,\nper category. Set only with spec.backup.managedCertificate.",
+              "properties": {
+                "client": {
+                  "additionalProperties": false,
+                  "description": "Client is the soonest upcoming renewal among the client-category (clientAuth) leaf certificates.",
+                  "properties": {
+                    "name": {
+                      "description": "Name of the soonest-renewing Certificate in this category.",
+                      "type": "string"
+                    },
+                    "notAfter": {
+                      "description": "NotAfter is that certificate's expiry.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "renewalTime": {
+                      "description": "RenewalTime is when cert-manager renews it, which is when the members roll onto the new certificate.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "server": {
+                  "additionalProperties": false,
+                  "description": "Server is the soonest upcoming renewal among the server-category (serverAuth) leaf certificates.",
+                  "properties": {
+                    "name": {
+                      "description": "Name of the soonest-renewing Certificate in this category.",
+                      "type": "string"
+                    },
+                    "notAfter": {
+                      "description": "NotAfter is that certificate's expiry.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "renewalTime": {
+                      "description": "RenewalTime is when cert-manager renews it, which is when the members roll onto the new certificate.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "clusterStatusList": {
               "items": {
                 "additionalProperties": false,
@@ -3594,9 +4712,150 @@
             "null"
           ]
         },
+        "conditions": {
+          "items": {
+            "additionalProperties": false,
+            "description": "Condition contains details for one aspect of the current state of this API Resource.",
+            "properties": {
+              "lastTransitionTime": {
+                "description": "lastTransitionTime is the last time the condition transitioned from one status to another.\nThis should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "message": {
+                "description": "message is a human readable message indicating details about the transition.\nThis may be an empty string.",
+                "maxLength": 32768,
+                "type": "string"
+              },
+              "observedGeneration": {
+                "description": "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "reason": {
+                "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.",
+                "maxLength": 1024,
+                "minLength": 1,
+                "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
+                "type": "string"
+              },
+              "status": {
+                "description": "status of the condition, one of True, False, Unknown.",
+                "enum": [
+                  "True",
+                  "False",
+                  "Unknown"
+                ],
+                "type": "string"
+              },
+              "type": {
+                "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                "maxLength": 316,
+                "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "lastTransitionTime",
+              "message",
+              "reason",
+              "status",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
+          "x-kubernetes-list-type": "map"
+        },
         "opsManager": {
           "additionalProperties": false,
           "properties": {
+            "certificateRenewals": {
+              "additionalProperties": false,
+              "description": "CertificateRenewals reports the next automatic renewal of the operator-managed leaf certificates,\nper category. Set only with spec.security.managedCertificate.",
+              "properties": {
+                "client": {
+                  "additionalProperties": false,
+                  "description": "Client is the soonest upcoming renewal among the client-category (clientAuth) leaf certificates.",
+                  "properties": {
+                    "name": {
+                      "description": "Name of the soonest-renewing Certificate in this category.",
+                      "type": "string"
+                    },
+                    "notAfter": {
+                      "description": "NotAfter is that certificate's expiry.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "renewalTime": {
+                      "description": "RenewalTime is when cert-manager renews it, which is when the members roll onto the new certificate.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "server": {
+                  "additionalProperties": false,
+                  "description": "Server is the soonest upcoming renewal among the server-category (serverAuth) leaf certificates.",
+                  "properties": {
+                    "name": {
+                      "description": "Name of the soonest-renewing Certificate in this category.",
+                      "type": "string"
+                    },
+                    "notAfter": {
+                      "description": "NotAfter is that certificate's expiry.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "renewalTime": {
+                      "description": "RenewalTime is when cert-manager renews it, which is when the members roll onto the new certificate.",
+                      "format": "date-time",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "clusterStatusList": {
               "items": {
                 "additionalProperties": false,
@@ -3620,6 +4879,72 @@
                 "array",
                 "null"
               ]
+            },
+            "conditions": {
+              "description": "Conditions holds the latest available observations of Ops Manager reconciliation state.",
+              "items": {
+                "additionalProperties": false,
+                "description": "Condition contains details for one aspect of the current state of this API Resource.",
+                "properties": {
+                  "lastTransitionTime": {
+                    "description": "lastTransitionTime is the last time the condition transitioned from one status to another.\nThis should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "message": {
+                    "description": "message is a human readable message indicating details about the transition.\nThis may be an empty string.",
+                    "maxLength": 32768,
+                    "type": "string"
+                  },
+                  "observedGeneration": {
+                    "description": "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "reason": {
+                    "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.",
+                    "maxLength": 1024,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "status of the condition, one of True, False, Unknown.",
+                    "enum": [
+                      "True",
+                      "False",
+                      "Unknown"
+                    ],
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                    "maxLength": 316,
+                    "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "lastTransitionTime",
+                  "message",
+                  "reason",
+                  "status",
+                  "type"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "x-kubernetes-list-map-keys": [
+                "type"
+              ],
+              "x-kubernetes-list-type": "map"
             },
             "lastTransition": {
               "type": [
