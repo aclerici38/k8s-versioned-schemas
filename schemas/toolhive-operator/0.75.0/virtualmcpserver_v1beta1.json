@@ -1,5 +1,5 @@
 {
-  "description": "VirtualMCPServer is the deprecated v1alpha1 version of the VirtualMCPServer resource.",
+  "description": "VirtualMCPServer is the Schema for the virtualmcpservers API\nVirtualMCPServer aggregates multiple backend MCPServers into a unified endpoint",
   "properties": {
     "apiVersion": {
       "description": "APIVersion defines the versioned schema of this representation of an object.\nServers should convert recognized schemas to the latest internal value, and\nmay reject unrecognized values.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
@@ -1751,7 +1751,7 @@
                             ]
                           },
                           "registrationEndpoint": {
-                            "description": "RegistrationEndpoint is the RFC 7591 registration endpoint URL used\ndirectly, bypassing discovery. When using this field, the caller is\nexpected to also supply AuthorizationEndpoint, TokenEndpoint, and an\nexplicit Scopes list on the parent OAuth2UpstreamConfig.\nMutually exclusive with DiscoveryURL.\nHTTPS is required because the registration endpoint carries the initial\naccess token and the issued client_secret (RFC 7591 §3, RFC 8414 §3).\nMaxLength is a defensive size cap (etcd object budget, regex evaluation\ncost) and matches the conventional URL length cap.",
+                            "description": "RegistrationEndpoint is the RFC 7591 registration endpoint URL.\nFor an OAuth2 upstream it is used directly, bypassing discovery, and the\ncaller is expected to also supply AuthorizationEndpoint, TokenEndpoint,\nand an explicit Scopes list on the parent OAuth2UpstreamConfig. For an\nOIDC upstream the client registers here, while the authorization and\ntoken endpoints come from the issuer's discovery document\n({issuerUrl}/.well-known/openid-configuration); this endpoint replaces\nany registration_endpoint that document names.\nMutually exclusive with DiscoveryURL.\nHTTPS is required because the registration endpoint carries the initial\naccess token and the issued client_secret (RFC 7591 §3, RFC 8414 §3).\nMaxLength is a defensive size cap (etcd object budget, regex evaluation\ncost) and matches the conventional URL length cap.",
                             "maxLength": 2048,
                             "pattern": "^https://[^\\s?#]+[^/\\s?#]$",
                             "type": [
@@ -1860,7 +1860,7 @@
                         ]
                       },
                       "insecureAllowHTTP": {
-                        "description": "InsecureAllowHTTP permits plain-HTTP authorization and token endpoint URLs\nfor this upstream. Only for in-cluster development environments (e.g. an\nOAuth2 provider served over HTTP in a kind cluster) where TLS is not\navailable. Never set this in production.",
+                        "description": "InsecureAllowHTTP permits plain-HTTP authorization, token and userinfo\nendpoint URLs for this upstream. Only for in-cluster development\nenvironments (e.g. an OAuth2 provider served over HTTP in a kind cluster)\nwhere TLS is not available. Never set this in production.",
                         "type": [
                           "boolean",
                           "null"
@@ -2166,7 +2166,7 @@
                       },
                       "dcrConfig": {
                         "additionalProperties": false,
-                        "description": "DCRConfig enables RFC 7591 Dynamic Client Registration. When set, ClientID\nand ClientSecretRef must be omitted. If neither discoveryUrl nor\nregistrationEndpoint is set, discovery is derived from issuerUrl.",
+                        "description": "DCRConfig enables RFC 7591 Dynamic Client Registration. When set, ClientID\nand ClientSecretRef must be omitted. If discoveryUrl is not set, discovery\nis derived from issuerUrl, also when registrationEndpoint is set; the\nclient then registers at registrationEndpoint instead of the endpoint the\ndiscovery document names.",
                         "properties": {
                           "clientName": {
                             "description": "ClientName is the optional RFC 7591 \"client_name\" registration metadata\nsent when ToolHive registers with the upstream. When empty, ToolHive\nregisters as \"ToolHive MCP Client\". It is display-only metadata: the\nupstream shows it on its authorization screen, and it is never used as\na key. Changing it does not rename an already-registered client; the\nnew value applies only the next time ToolHive registers a fresh client,\nfor example after rotating via RotationKey, or when the upstream\nrejects the cached registration. Names with leading or trailing\nwhitespace, or containing control or format characters, are rejected.",
@@ -2209,7 +2209,7 @@
                             ]
                           },
                           "registrationEndpoint": {
-                            "description": "RegistrationEndpoint is the RFC 7591 registration endpoint URL used\ndirectly, bypassing discovery. When using this field, the caller is\nexpected to also supply AuthorizationEndpoint, TokenEndpoint, and an\nexplicit Scopes list on the parent OAuth2UpstreamConfig.\nMutually exclusive with DiscoveryURL.\nHTTPS is required because the registration endpoint carries the initial\naccess token and the issued client_secret (RFC 7591 §3, RFC 8414 §3).\nMaxLength is a defensive size cap (etcd object budget, regex evaluation\ncost) and matches the conventional URL length cap.",
+                            "description": "RegistrationEndpoint is the RFC 7591 registration endpoint URL.\nFor an OAuth2 upstream it is used directly, bypassing discovery, and the\ncaller is expected to also supply AuthorizationEndpoint, TokenEndpoint,\nand an explicit Scopes list on the parent OAuth2UpstreamConfig. For an\nOIDC upstream the client registers here, while the authorization and\ntoken endpoints come from the issuer's discovery document\n({issuerUrl}/.well-known/openid-configuration); this endpoint replaces\nany registration_endpoint that document names.\nMutually exclusive with DiscoveryURL.\nHTTPS is required because the registration endpoint carries the initial\naccess token and the issued client_secret (RFC 7591 §3, RFC 8414 §3).\nMaxLength is a defensive size cap (etcd object budget, regex evaluation\ncost) and matches the conventional URL length cap.",
                             "maxLength": 2048,
                             "pattern": "^https://[^\\s?#]+[^/\\s?#]$",
                             "type": [
@@ -2993,12 +2993,29 @@
                     "null"
                   ]
                 },
+                "maxConcurrentScripts": {
+                  "default": 2,
+                  "description": "MaxConcurrentScripts caps how many sandboxed scripts run at once on this vMCP\nserver; another script waits for a free slot until its deadline. A script holds\nits slot until it ends, including while it waits on backends. Defaults to 2 if\nunset. Zero removes the cap: scripts then use up to 128 MiB each with no bound\non the total, so size the pod's memory limit for the expected number of\nconcurrent scripts. Applies only when sandbox is enabled.",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "parallelMaxConcurrency": {
                   "default": 10,
                   "description": "ParallelMaxConcurrency caps the number of goroutines a script's parallel() builtin\nmay run concurrently. Defaults to 10 if unset or zero.",
                   "minimum": 1,
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "sandbox": {
+                  "default": true,
+                  "description": "Sandbox runs every script in a separate process with a 128 MiB memory limit\n(enforced on Linux), so a script cannot exhaust vMCP's memory. Defaults to true.\nSetting it to false runs scripts inside the vMCP process with no memory bound:\none script can then allocate until the pod is OOM-killed, failing every request\nit serves. Disable it only when every client that can call execute_tool_script is\nfully trusted.",
+                  "type": [
+                    "boolean",
                     "null"
                   ]
                 },
@@ -3459,6 +3476,17 @@
                         "null"
                       ]
                     },
+                    "multiValuedClaims": {
+                      "description": "MultiValuedClaims lists JWT claim names (bare, e.g. \"scp\" or \"scope\")\nwhose value is exposed to Cedar in two normalized forms: \"claim_\u003cname\u003e\"\nas a space-delimited string and \"claimset_\u003cname\u003e\" as a Cedar Set of the\nclaim's elements. Only list claims whose elements never contain spaces,\nsuch as OAuth scopes; do not list group or role claims, because a string\nvalue is split on spaces. See cedar.ConfigOptions.MultiValuedClaims.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "x-kubernetes-list-type": "atomic"
+                    },
                     "policies": {
                       "description": "Policies contains Cedar policy definitions (when Type = \"cedar\").",
                       "items": {
@@ -3846,11 +3874,25 @@
                         "object",
                         "null"
                       ]
+                    },
+                    "sessionInit": {
+                      "description": "SessionInit caps the whole backend fan-out when a session is created or\nrestored. BackendInit bounds each backend on its own, but backends are\ninitialised a limited number at a time, so with many stalling backends\nthey queue and the total exceeds BackendInit. Unset or zero means no\noverall cap, the default.\n\nIt is best-effort: backends that have not finished when it expires are\nomitted from that session. On restore, an omitted backend is dropped from\nthe stored session's backend list and is not reconnected for that session.\nIt bounds only backend connection and initialization, not the capability\naggregation that runs afterwards during session registration, and it is a\nsoft bound that relies on backend connectors honouring context\ncancellation. Restore already has its own fixed cap (15s), so a longer\nvalue has no effect there. When both are set, it must not be shorter\nthan BackendInit.",
+                      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "type": [
                     "object",
                     "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "sessionInit must not be shorter than backendInit",
+                      "rule": "!has(self.backendInit) || !has(self.sessionInit) || duration(self.sessionInit) == duration('0s') || duration(self.backendInit) \u003c= duration(self.sessionInit)"
+                    }
                   ]
                 }
               },
@@ -5315,6 +5357,19 @@
                     "object",
                     "null"
                   ]
+                },
+                "multiValuedClaims": {
+                  "description": "MultiValuedClaims lists JWT claim names (bare, e.g. \"scp\" or \"scope\")\nwhose value is exposed to Cedar in two normalized forms: \"claim_\u003cname\u003e\"\nas a space-delimited string and \"claimset_\u003cname\u003e\" as a Cedar Set of the\nclaim's elements. Only list claims whose elements never contain spaces,\nsuch as OAuth scopes; do not list group or role claims, because a string\nvalue is split on spaces (\"Domain Admins\" becomes \"Domain\" and \"Admins\").\nWhen Type is \"configMap\", a multi_valued_claims entry\nin the referenced ConfigMap is overridden by this field if both are set.\nThe override applies only when this list is non-empty: leaving it unset\nor setting it to an empty list keeps the ConfigMap-supplied list, so it\ncannot be used to clear multi_valued_claims from the ConfigMap.",
+                  "items": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "x-kubernetes-list-type": "atomic"
                 },
                 "roleClaimName": {
                   "description": "RoleClaimName is the JWT claim key that contains role membership for the\nprincipal. When set, the claim is extracted separately from GroupClaimName\nand both are mapped to the configured GroupEntityType. When Type is\n\"configMap\", a role_claim_name entry in the referenced ConfigMap is\noverridden by this field if both are set.",
