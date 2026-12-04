@@ -4256,6 +4256,13 @@
                 "integer",
                 "null"
               ]
+            },
+            "publicEndpoint": {
+              "description": "PublicEndpoint is the public K2V URL advertised in auto-generated client\nconfigurations (Garage k2v_api.public_endpoint). Must be a complete URL\nwith a scheme and host, for example \"https://k2v.example.com\". There is\nno default. Rendered only for Garage v2.5.0 and newer; older tagged\nimages skip the key and admission warns.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "type": [
@@ -4297,7 +4304,7 @@
               ]
             },
             "minNodesHealthy": {
-              "description": "MinNodesHealthy is the minimum healthy nodes required before applying layout changes.",
+              "description": "MinNodesHealthy is the minimum healthy nodes required before applying layout changes.\n\nDeprecated: MinNodesHealthy is currently a no-op and is ignored by the\ncontroller; it will be removed in the next API version.",
               "type": [
                 "integer",
                 "null"
@@ -5053,6 +5060,20 @@
               "minimum": 1,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "publicEndpoint": {
+              "description": "PublicEndpoint is the public S3 URL advertised in auto-generated client\nconfigurations (Garage s3_api.public_endpoint). Must be a complete URL\nwith a scheme and host, for example \"https://s3.example.com\". There is no\ndefault. Rendered only for Garage v2.5.0 and newer; older tagged images\nskip the key and admission warns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "publicEndpointPathStyle": {
+              "description": "PublicEndpointPathStyle, when set, selects path-style (true) or\nvirtual-hosted (false) URLs in those auto-generated S3 client\nconfigurations (Garage s3_api.public_endpoint_path_style). Unset omits\nthe key so Garage applies its own default. Setting false requires\nrootDomain; Garage v2.5.0+ will not start otherwise. Rendered only for\nGarage v2.5.0 and newer; older tagged images skip the key and admission\nwarns.",
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -8600,6 +8621,7 @@
                     "properties": {
                       "hostPath": {
                         "description": "HostPath is an absolute directory on each selected Kubernetes Node.",
+                        "maxLength": 4096,
                         "type": "string"
                       },
                       "hostPathType": {
@@ -8701,6 +8723,7 @@
                     "properties": {
                       "hostPath": {
                         "description": "HostPath is an absolute directory on each selected Kubernetes Node.",
+                        "maxLength": 4096,
                         "type": "string"
                       },
                       "hostPathType": {
@@ -11554,6 +11577,10 @@
           ],
           "x-kubernetes-validations": [
             {
+              "message": "spec.storage.nodeLocalPools[].metadata.hostPath is immutable for retained pools",
+              "rule": "!has(oldSelf.nodeLocalPools) || !has(self.nodeLocalPools) || oldSelf.nodeLocalPools.all(o, self.nodeLocalPools.all(n, n.name != o.name || (has(o.metadata) \u0026\u0026 has(n.metadata) \u0026\u0026 o.metadata.hostPath == n.metadata.hostPath)))"
+            },
+            {
               "message": "initContainers and extraContainers names must be unique across both lists",
               "rule": "!has(self.initContainers) || !has(self.extraContainers) || !self.initContainers.exists(i, self.extraContainers.exists(e, e.name == i.name))"
             }
@@ -11706,6 +11733,22 @@
         {
           "message": "layoutManagement.siteRole: Follower is not supported with connectTo; edge gateways and management handles act on their layout owner",
           "rule": "!has(self.layoutManagement) || !has(self.layoutManagement.siteRole) || self.layoutManagement.siteRole != 'Follower' || !has(self.connectTo)"
+        },
+        {
+          "message": "spec.storage presence (layout ownership vs connectTo/edge mode) is immutable after creation",
+          "rule": "has(self.storage) == has(oldSelf.storage)"
+        },
+        {
+          "message": "edge-gateway versus management-handle mode is immutable after creation",
+          "rule": "has(self.storage) || (has(self.gateway) == has(oldSelf.gateway))"
+        },
+        {
+          "message": "layoutPolicy transition from Manual to Auto is not supported (one-way only)",
+          "rule": "!has(oldSelf.layoutPolicy) || oldSelf.layoutPolicy != 'Manual' || (has(self.layoutPolicy) \u0026\u0026 self.layoutPolicy == 'Manual')"
+        },
+        {
+          "message": "spec.storage.layoutPolicy transition from Manual to Auto is not supported (one-way only)",
+          "rule": "!(has(oldSelf.storage) \u0026\u0026 ((has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto')) == 'Manual')) || (has(self.storage) \u0026\u0026 ((has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto')) == 'Manual'))"
         }
       ]
     },
@@ -12395,7 +12438,7 @@
         },
         "layoutPreview": {
           "additionalProperties": false,
-          "description": "LayoutPreview shows what would change if staged layout is applied.",
+          "description": "LayoutPreview shows what would change if staged layout is applied.\n\nDeprecated: never populated by the operator. It will be removed in the next API version.",
           "properties": {
             "dataTransferEstimate": {
               "description": "DataTransferEstimate is a human-readable estimate of data movement.",
@@ -13073,6 +13116,35 @@
                         "null"
                       ]
                     },
+                    "syncProcess": {
+                      "description": "SyncProcess is the Pod incarnation (\"\u003cpod UID\u003e/\u003crestart count\u003e\") of\nthe current node when syncQueueMarks were recorded. A Garage restart\ndrops the running full sync, and the new process keeps the same worker\nIDs with zero counters, so a different incarnation voids the marks and\ncounts. The counts are kept only while it is known.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "syncQueueMarks": {
+                      "additionalProperties": {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      "description": "SyncQueueMarks is the queue length of each of the five \"\u003ctable\u003e sync\"\nworkers, recorded on the first pass after the tables launch and again\nwhenever the queue halves or a new full sync starts.",
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "syncRestarts": {
+                      "additionalProperties": {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      "description": "SyncRestarts counts, per \"\u003ctable\u003e sync\" worker, the new full syncs seen\nstarting after the first pass that followed the tables launch: a queue\nlonger than its mark. Garage starts the next full sync at once when one\noutlasted its anti-entropy interval, so such a worker is never idle;\nthe second new full sync shows that one started after the launch has\nfinished.",
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "tablesRecheckNodeIds": {
                       "description": "TablesRecheckNodeIDs are completed nodes whose table sync ran while a\npeer was down; each gets a tables-only pass once every node is up.",
                       "items": {
@@ -13391,7 +13463,7 @@
           "type": "string"
         },
         "stagedLayoutVersion": {
-          "description": "StagedLayoutVersion is the staged layout version pending application.",
+          "description": "StagedLayoutVersion is the staged layout version pending application.\n\nDeprecated: never populated by the operator. It will be removed in the next API version.",
           "format": "int64",
           "type": [
             "integer",
@@ -13399,7 +13471,7 @@
           ]
         },
         "stagedRoles": {
-          "description": "StagedRoles is the number of roles in the staged layout.",
+          "description": "StagedRoles is the number of roles in the staged layout.\n\nDeprecated: never populated by the operator. It will be removed in the next API version.",
           "format": "int32",
           "type": [
             "integer",
