@@ -9,8 +9,8 @@ metadata:
     app.kubernetes.io/instance: 'flux-operator'
     app.kubernetes.io/managed-by: 'Helm'
     app.kubernetes.io/name: 'flux-operator'
-    app.kubernetes.io/version: 'v0.62.0'
-    helm.sh/chart: 'flux-operator-0.62.0'
+    app.kubernetes.io/version: 'v0.64.1'
+    helm.sh/chart: 'flux-operator-0.64.1'
   name: fluxinstances.fluxcd.controlplane.io
 spec:
   group: fluxcd.controlplane.io
@@ -127,6 +127,18 @@ spec:
                         - medium
                         - large
                       type: string
+                    sourceWatcher:
+                      description: SourceWatcher configures the source-watcher component.
+                      properties:
+                        namespaceManager:
+                          description: |-
+                            NamespaceManager enables the RBAC required by source-watcher to manage
+                            Namespaces on behalf of ArtifactGenerator resources. This grants the
+                            source-watcher service account cluster-wide permissions to create,
+                            update, patch and delete Namespaces. The source-watcher component must
+                            be enabled in .spec.components.
+                          type: boolean
+                      type: object
                     tenantDefaultDecryptionServiceAccount:
                       description: |-
                         TenantDefaultDecryptionServiceAccount is the name of the service account
@@ -405,12 +417,16 @@ spec:
                             ComponentIDTemplate is the SPIFFE ID template for the Flux controllers.
                             The '{component}' placeholder is replaced with the name of each
                             installed component. A trailing slash indicates a SPIFFE ID prefix.
-                            The flux-operator ID is the SPIFFE ID of the operator's X.509-SVID,
-                            or this template with 'flux-operator' when the operator has no
-                            Workload API source.
-                            The flux-operator ID is always added to notification-controller as an
-                            authorized notifier, and to source-controller and source-watcher as an
-                            authorized artifact client for the Web UI artifact downloads.
+                            The flux-operator ID is derived from this template with 'flux-operator'
+                            as the component name, and is only authorized when the operator has a
+                            SPIFFE Workload API source. The template must resolve to the operator
+                            pod's actual SPIFFE ID.
+                            When the operator has a SPIFFE Workload API source, its ID is added to
+                            notification-controller as an authorized notifier. When the operator's
+                            embedded Web UI is enabled, it is also added to source-controller and
+                            source-watcher as an authorized artifact client for the Web UI artifact
+                            downloads. Enabling or disabling the embedded Web UI changes these
+                            controller arguments and rolls out the affected controllers.
                             For a standalone Web UI, use ExtraArtifactClients and ExtraNotifiers.
                           maxLength: 2048
                           pattern: ^spiffe://[a-z0-9._-]{1,255}(?:/(?:[a-zA-Z0-9_-]|[.][a-zA-Z0-9_-]|[{]component[}])[a-zA-Z0-9._-]*(?:[{]component[}][a-zA-Z0-9._-]*)*)+(?:/)?$
@@ -613,6 +629,8 @@ spec:
                   rule: '!has(self.sharding) || !has(self.sharding.storage) || self.sharding.storage != ''persistent'' || has(self.storage)'
                 - message: .spec.cluster.objectIdentityRBAC or .spec.spiffe.brokerAPI must be set when .spec.cluster.multitenantObjectIdentity is set to true
                   rule: '!has(self.cluster) || !has(self.cluster.multitenantObjectIdentity) || !self.cluster.multitenantObjectIdentity || (has(self.cluster.objectIdentityRBAC) && self.cluster.objectIdentityRBAC) || (has(self.cluster.objectLevelWorkloadIdentity) && self.cluster.objectLevelWorkloadIdentity) || (has(self.spiffe) && has(self.spiffe.brokerAPI))'
+                - message: .spec.cluster.sourceWatcher requires source-watcher in .spec.components
+                  rule: '!has(self.cluster) || !has(self.cluster.sourceWatcher) || (has(self.components) && self.components.exists(c, c == ''source-watcher''))'
             status:
               description: FluxInstanceStatus defines the observed state of FluxInstance
               properties:

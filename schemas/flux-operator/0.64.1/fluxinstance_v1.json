@@ -95,6 +95,23 @@
                 "null"
               ]
             },
+            "sourceWatcher": {
+              "additionalProperties": false,
+              "description": "SourceWatcher configures the source-watcher component.",
+              "properties": {
+                "namespaceManager": {
+                  "description": "NamespaceManager enables the RBAC required by source-watcher to manage\nNamespaces on behalf of ArtifactGenerator resources. This grants the\nsource-watcher service account cluster-wide permissions to create,\nupdate, patch and delete Namespaces. The source-watcher component must\nbe enabled in .spec.components.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "tenantDefaultDecryptionServiceAccount": {
               "description": "TenantDefaultDecryptionServiceAccount is the name of the service account\nto use as default for kustomize-controller SOPS decryption when the\nmultitenant lockdown for object identity is enabled. Defaults to the\n'default' service account from the tenant namespace.",
               "type": [
@@ -434,7 +451,7 @@
               "description": "MTLS holds the configuration for mTLS between the Flux controllers.\nThe flux-operator reads the controller SPIFFE IDs from .status.spiffe.",
               "properties": {
                 "componentIDTemplate": {
-                  "description": "ComponentIDTemplate is the SPIFFE ID template for the Flux controllers.\nThe '{component}' placeholder is replaced with the name of each\ninstalled component. A trailing slash indicates a SPIFFE ID prefix.\nThe flux-operator ID is the SPIFFE ID of the operator's X.509-SVID,\nor this template with 'flux-operator' when the operator has no\nWorkload API source.\nThe flux-operator ID is always added to notification-controller as an\nauthorized notifier, and to source-controller and source-watcher as an\nauthorized artifact client for the Web UI artifact downloads.\nFor a standalone Web UI, use ExtraArtifactClients and ExtraNotifiers.",
+                  "description": "ComponentIDTemplate is the SPIFFE ID template for the Flux controllers.\nThe '{component}' placeholder is replaced with the name of each\ninstalled component. A trailing slash indicates a SPIFFE ID prefix.\nThe flux-operator ID is derived from this template with 'flux-operator'\nas the component name, and is only authorized when the operator has a\nSPIFFE Workload API source. The template must resolve to the operator\npod's actual SPIFFE ID.\nWhen the operator has a SPIFFE Workload API source, its ID is added to\nnotification-controller as an authorized notifier. When the operator's\nembedded Web UI is enabled, it is also added to source-controller and\nsource-watcher as an authorized artifact client for the Web UI artifact\ndownloads. Enabling or disabling the embedded Web UI changes these\ncontroller arguments and rolls out the affected controllers.\nFor a standalone Web UI, use ExtraArtifactClients and ExtraNotifiers.",
                   "maxLength": 2048,
                   "pattern": "^spiffe://[a-z0-9._-]{1,255}(?:/(?:[a-zA-Z0-9_-]|[.][a-zA-Z0-9_-]|[{]component[}])[a-zA-Z0-9._-]*(?:[{]component[}][a-zA-Z0-9._-]*)*)+(?:/)?$",
                   "type": "string",
@@ -690,6 +707,10 @@
         {
           "message": ".spec.cluster.objectIdentityRBAC or .spec.spiffe.brokerAPI must be set when .spec.cluster.multitenantObjectIdentity is set to true",
           "rule": "!has(self.cluster) || !has(self.cluster.multitenantObjectIdentity) || !self.cluster.multitenantObjectIdentity || (has(self.cluster.objectIdentityRBAC) \u0026\u0026 self.cluster.objectIdentityRBAC) || (has(self.cluster.objectLevelWorkloadIdentity) \u0026\u0026 self.cluster.objectLevelWorkloadIdentity) || (has(self.spiffe) \u0026\u0026 has(self.spiffe.brokerAPI))"
+        },
+        {
+          "message": ".spec.cluster.sourceWatcher requires source-watcher in .spec.components",
+          "rule": "!has(self.cluster) || !has(self.cluster.sourceWatcher) || (has(self.components) \u0026\u0026 self.components.exists(c, c == 'source-watcher'))"
         }
       ]
     },
