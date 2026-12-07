@@ -121,12 +121,78 @@
             }
           ]
         },
+        "backendSelector": {
+          "additionalProperties": false,
+          "description": "BackendSelector adds every InferenceService in the router's namespace\nthat matches this label selector as a tier: local backend named after\nthe service. The name is the model id published on /v1/models and the\nid BackendNameMatch resolves. An empty selector ({}) selects every\nInferenceService in the namespace.\n\nExplicit backends entries still apply beside the selector. An entry\nwith neither inferenceServiceRef nor external overrides the fields it\nsets on the selected backend of the same name, so per-model tuning does\nnot restate the backend.\n\nProxy data plane only: dataPlane Gateway and AgentGateway refuse it at\nadmission.",
+          "properties": {
+            "matchExpressions": {
+              "description": "matchExpressions is a list of label selector requirements. The requirements are ANDed.",
+              "items": {
+                "additionalProperties": false,
+                "description": "A label selector requirement is a selector that contains values, a key, and an operator that\nrelates the key and values.",
+                "properties": {
+                  "key": {
+                    "description": "key is the label key that the selector applies to.",
+                    "type": "string"
+                  },
+                  "operator": {
+                    "description": "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.",
+                    "type": "string"
+                  },
+                  "values": {
+                    "description": "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "x-kubernetes-list-type": "atomic"
+                  }
+                },
+                "required": [
+                  "key",
+                  "operator"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "x-kubernetes-list-type": "atomic"
+            },
+            "matchLabels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.",
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ],
+          "x-kubernetes-map-type": "atomic"
+        },
         "backends": {
-          "description": "Backends are the candidate destinations the router can dispatch to.\nOrder is not significant; selection is rule-driven. At least one\nbackend must be declared.",
+          "description": "Backends are the candidate destinations the router can dispatch to.\nOrder is not significant; selection is rule-driven. At least one\nbackend must be declared unless BackendSelector is set.",
           "items": {
             "additionalProperties": false,
-            "description": "RouterBackend is one candidate destination for routed requests.\nExactly one of InferenceServiceRef or External must be set.",
+            "description": "RouterBackend is one candidate destination for routed requests.\nExactly one of InferenceServiceRef or External must be set, except on a\nrouter with spec.backendSelector: there an entry with neither overrides the\nfields it sets on the selected backend of the same Name.",
             "properties": {
+              "backendModelID": {
+                "description": "BackendModelID is the identifier the router writes into the request\nbody's \"model\" field before dispatching to this backend. When set it\noverrides the identifier the controller resolves from the\nInferenceService (the runtime's served name, else the InferenceService\nname), so several backends can share one multi-model InferenceService\nand select a different model inside it. It is not published on\n/v1/models, which keeps publishing DisplayName, else Name. The Proxy\ndata plane applies it; the Gateway and AgentGateway data planes refuse\nit, and so does external, which names its upstream model in\nexternal.model.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "balancing": {
                 "additionalProperties": false,
                 "description": "Balancing places requests across this backend's pods by load and keeps\na session on its pod until it runs hot. Requires resolution: endpoint.\nUnset keeps round-robin.\nApplies to the Proxy data plane only; ignored by the Gateway and\nAgentGateway data planes.",
@@ -140,6 +206,38 @@
                     ],
                     "type": [
                       "string",
+                      "null"
+                    ]
+                  },
+                  "prefixAffinity": {
+                    "additionalProperties": false,
+                    "description": "PrefixAffinity sends a request to the pod most likely to hold its\nprompt's prefix in KV cache, traded against that pod's load. The router\nremembers which prompt blocks it sent to each pod, so it needs no session\nheader and no engine support. Set it (an empty object takes the\ndefaults) to turn it on. It requires mode: LoadAware; with RoundRobin it\nis ignored and the router emits a PrefixAffinityIgnored warning event.",
+                    "properties": {
+                      "blockBytes": {
+                        "default": 1024,
+                        "description": "BlockBytes is the size of the prompt blocks the router hashes, in bytes\nof the request's tools, system prompt and messages (about four bytes\nper token). A shared prefix counts in whole blocks, so smaller blocks\ncatch shorter shared prefixes and cost more memory. Defaults to 1024.",
+                        "format": "int32",
+                        "maximum": 16384,
+                        "minimum": 256,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "maxBlocksPerEndpoint": {
+                        "default": 16384,
+                        "description": "MaxBlocksPerEndpoint bounds the blocks the router remembers per pod;\nthe least recently sent go first. The default, 16384, covers 16 MiB of\nprompt (about 4M tokens) per pod at the default block size, more than a\npod's KV cache holds.",
+                        "format": "int32",
+                        "maximum": 262144,
+                        "minimum": 1024,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
                       "null"
                     ]
                   },
@@ -502,13 +600,19 @@
             "type": "object",
             "x-kubernetes-validations": [
               {
-                "message": "balancing requires an inferenceServiceRef backend with resolution: endpoint",
-                "rule": "!has(self.balancing) || (has(self.inferenceServiceRef) \u0026\u0026 has(self.resolution) \u0026\u0026 self.resolution == 'endpoint')"
+                "message": "balancing requires an endpoint-resolution backend and no external provider",
+                "rule": "!has(self.balancing) || (!has(self.external) \u0026\u0026 has(self.resolution) \u0026\u0026 self.resolution == 'endpoint')"
+              },
+              {
+                "message": "backendModelID and external are mutually exclusive: an external backend names its upstream model in external.model",
+                "rule": "!has(self.backendModelID) || !has(self.external)"
               }
             ]
           },
-          "minItems": 1,
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "dataPlane": {
           "default": "Proxy",
@@ -532,7 +636,7 @@
         },
         "defaultRouteStrategy": {
           "default": "Static",
-          "description": "DefaultRouteStrategy decides what happens when no rule matches.\n\"Static\" (default) routes to DefaultRoute. \"BackendNameMatch\" first\ntries to match the request's model to a backend Name, falling back to\nDefaultRoute only if none matches. BackendNameMatch makes every backend,\nincluding cloud-tier ones, directly addressable by name; sensitive-data\nprotection still relies on a matching failClosed rule, which is evaluated\nfirst and therefore continues to gate before any name match.",
+          "description": "DefaultRouteStrategy decides what happens when no rule matches.\n\"Static\" (default) routes to DefaultRoute. \"BackendNameMatch\" first\ntries to match the request's model to a backend's published id\n(DisplayName, else Name), falling back to\nDefaultRoute only if none matches. BackendNameMatch makes every backend,\nincluding cloud-tier ones, directly addressable by name; sensitive-data\nprotection still relies on a matching failClosed rule, which is evaluated\nfirst and therefore continues to gate before any name match.",
           "enum": [
             "Static",
             "BackendNameMatch"
@@ -981,7 +1085,7 @@
                 },
                 "mode": {
                   "default": "header-only",
-                  "description": "Mode determines how the router determines a request's\nclassification.\n\"header-only\" (default) trusts the request header\n  (HeaderKey, defaults to x-llmkube-classification).\n\"detector\" runs the bundled in-proxy detector.\n\"hybrid\" prefers the header, falling back to the detector when no\n  header is present.",
+                  "description": "Mode determines how the router determines a request's\nclassification.\n\"header-only\" (default) trusts the request header\n  (HeaderKey, defaults to x-llmkube-classification) and never reads\n  a classification from the request body. It is the only implemented\n  mode.\n\"detector\" and \"hybrid\" are reserved for a future in-proxy content\n  classifier (#441) and are refused today. On dataPlane: Proxy the\n  webhook rejects them and a router that sets either is not\n  Validated (reason ClassifierNotImplemented when nothing else in the\n  spec is invalid). On dataPlane: Gateway and AgentGateway a\n  dataClassification match under either is refused.",
                   "enum": [
                     "header-only",
                     "detector",
@@ -1016,7 +1120,7 @@
         },
         "proxy": {
           "additionalProperties": false,
-          "description": "Proxy configures the managed router-proxy Deployment (replicas,\nimage override for air-gapped sites, resources). Sensible defaults\napply when omitted.",
+          "description": "Proxy configures the managed router-proxy Deployment (replicas,\nimage override for air-gapped sites, resources) and the name of its\nService. Sensible defaults apply when omitted.",
           "properties": {
             "affinity": {
               "additionalProperties": false,
@@ -2073,6 +2177,21 @@
                 "null"
               ]
             },
+            "readinessRequiredListeners": {
+              "description": "ReadinessRequiredListeners lists TCP ports that must have a LISTEN\nsocket in the proxy pod's network namespace before the replica is\nReady, for example [15008] for Istio ambient's HBONE inbound port, so a\nreplica the mesh cannot reach leaves the Service endpoints. When set,\nthe readiness probe moves to /readyz; liveness stays on /health. If the\nproxy cannot read /proc/net/tcp it reports Ready and logs a warning.\nUnset renders nothing on the pod template.",
+              "items": {
+                "format": "int32",
+                "maximum": 65535,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 16,
+              "type": [
+                "array",
+                "null"
+              ],
+              "x-kubernetes-list-type": "set"
+            },
             "replicas": {
               "description": "Replicas is the desired number of router-proxy pods. Defaults to 1.\nThe proxy is stateless for routing decisions; budget and SLO\ncounters live in memory and reset on pod restart until the\npersistence feature lands.\n\nWhen any backend resolves to a ModelPool member, the operator pins\nthis to 1 regardless of the value set here: ModelPool activation\nserializes swaps through a single in-process lock, so a second proxy\nreplica would race it and thrash the shared GPU slot. Multi-replica\npooled routers need cross-replica swap coordination (a lease), tracked\nas a follow-up.",
               "format": "int32",
@@ -2181,6 +2300,15 @@
             },
             "runtimeClassName": {
               "description": "RuntimeClassName selects a Kubernetes RuntimeClass for the router-proxy\npod, for example a sandboxed runtime such as gVisor or Kata. Maps\ndirectly to PodSpec.RuntimeClassName. A RuntimeClass with a scheduling\nsection has its node selector and tolerations merged into the pod by the\nRuntimeClass admission controller, so no separate fields are needed.\nUnset leaves the pod spec unchanged.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serviceName": {
+              "description": "ServiceName names the data-plane Service in front of the router-proxy\npods, so clients can use a short in-cluster URL such as\nhttp://llmkube.\u003cnamespace\u003e.svc.cluster.local/v1 (with endpoint.port 80).\nUnset keeps the generated name, \u003crouter\u003e-router-proxy. Only that Service\ntakes this name: the Deployment, ConfigMap, admin Service\n(\u003crouter\u003e-router-proxy-admin), pod labels, and selectors keep their\ngenerated names, so changing it does not roll the proxy pods.\nstatus.endpoint follows the Service.\n\nA Service with this name that this ModelRouter does not control is never\nadopted or overwritten: the router reports RouterProxyNameTaken and keeps\nits previous Service. When the name changes (including back to unset),\nthe previous Service this ModelRouter controls is deleted only after the\nnew one exists. Clients of the old name must move, and a NodePort the\ncluster allocated or a LoadBalancer address is reassigned (a pinned\nendpoint.nodePort is carried over). Must be a DNS-1035 label and must not\nequal the admin Service's name. Ignored unless dataPlane is Proxy.",
+              "maxLength": 63,
+              "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$",
               "type": [
                 "string",
                 "null"
@@ -2391,7 +2519,7 @@
                 "description": "Match groups all match conditions. All declared conditions must be\ntrue for the rule to fire (AND semantics). If Match is omitted the\nrule always matches (useful as a catch-all before DefaultRoute).",
                 "properties": {
                   "dataClassification": {
-                    "description": "DataClassification matches if the inbound request carries any of\nthese classifications. The classification source depends on\nPolicy.Classification.Mode: a request header\n(x-llmkube-classification by default), the bundled detector, or\nboth. Common values: \"public\", \"internal\", \"confidential\", \"pii\",\n\"phi\".",
+                    "description": "DataClassification matches if the inbound request carries any of\nthese classifications. The classification is the value of the\nrequest header named by Policy.Classification.HeaderKey\n(x-llmkube-classification by default); the router does not classify\nthe request body, so a request without the header matches no\ndataClassification rule. Common values: \"public\", \"internal\",\n\"confidential\", \"pii\", \"phi\".",
                     "items": {
                       "type": "string"
                     },
@@ -2525,14 +2653,15 @@
           ]
         }
       },
-      "required": [
-        "backends"
-      ],
       "type": "object",
       "x-kubernetes-validations": [
         {
           "message": "endpoint.apiKeySecretRef is an InferenceService field; ModelRouter does not support it",
           "rule": "!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef)"
+        },
+        {
+          "message": "spec must set backendSelector or at least one backends entry",
+          "rule": "has(self.backendSelector) || (has(self.backends) \u0026\u0026 self.backends.size() \u003e 0)"
         }
       ]
     },

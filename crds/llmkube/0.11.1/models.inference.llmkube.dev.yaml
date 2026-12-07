@@ -100,6 +100,32 @@ spec:
                   required:
                     - configMapKeyRef
                   type: object
+                downloadConcurrency:
+                  description: |-
+                    DownloadConcurrency is how many spec.files and spec.mmproj entries the
+                    downloader stages at once. Unset stages one at a time. A file's close,
+                    SHA256 check and publish then overlap the next file's transfer. It
+                    requires spec.files and a source the downloader stages: pvc:// and oci://
+                    are mounted, not downloaded. On a FUSE cache that holds each open file on
+                    the node's disk (blobfuse2's file cache), every file in flight needs its
+                    size free there; downloadMaxInFlightSize caps that.
+                  format: int32
+                  maximum: 16
+                  minimum: 1
+                  type: integer
+                downloadMaxInFlightSize:
+                  description: |-
+                    DownloadMaxInFlightSize caps the combined size of the files the
+                    downloadConcurrency workers hold at once, as a quantity such as "90Gi".
+                    A file starts only while the size in flight plus its own fits, or when
+                    nothing else is in flight, so a file larger than the cap still stages,
+                    alone. Files start in list order. A file present in the cache counts its
+                    size on disk, and one whose size the origin does not report counts the
+                    whole cap. Set it to the node disk a FUSE cache may fill. It takes up to
+                    15 digits of bytes, or up to 6 digits with a suffix up to Ti, so every
+                    admitted value fits the downloader's 64-bit arithmetic.
+                  pattern: ^([1-9][0-9]{0,14}|[1-9][0-9]{0,5}(Ki|Mi|Gi|Ti|k|M|G|T))$
+                  type: string
                 fileSha256:
                   additionalProperties:
                     description: SHA256Digest is a hex-encoded SHA256 digest (64 characters, either case).
@@ -107,7 +133,7 @@ spec:
                     type: string
                   description: |-
                     FileSHA256 is a per-file SHA256 map for multi-file staging, keyed by
-                    repo-relative path (each key is a spec.files entry or spec.mmproj). Only
+                    file entry (the exact path or URL in spec.files, or spec.mmproj). Only
                     listed files are verified; a file with no entry is staged as before. It
                     is mutually exclusive with spec.sha256, and requires concrete file paths:
                     a glob cannot be keyed to an unknown expanded name, and a pre-staged
@@ -118,7 +144,13 @@ spec:
                 files:
                   description: |-
                     Files lists model weight artifacts to stage from Source. Entries are
-                    repo-relative for repository sources. The first entry is the primary model
+                    repo-relative for repository sources, or absolute http(s)/s3 object URLs.
+                    Resolve URLs on huggingface.co retain the path within their repository;
+                    S3 URLs retain the object key. Other HTTP URLs, including explicit
+                    HF_ENDPOINT mirror URLs, use the basename. Conflicting
+                    destination paths are rejected. Explicit URLs use per-origin credentials
+                    and require in-cluster staging (not the Metal agent or pre-staged volumes).
+                    The first entry is the primary model
                     file passed to the runtime. When Files is empty, Source must name a single
                     object directly.
                   items:
@@ -155,6 +187,13 @@ spec:
                         it resolves to devic.es/dri-render rather than amd.com/gpu, since
                         the two runtimes share the same physical device on single-GPU AMD
                         nodes. The tiers differ only in the container image they select.
+                        "npu" is a neural processing unit, such as the Intel NPU in Core Ultra
+                        processors, reached through /dev/accel. It resolves to
+                        npu.intel.com/accel, the resource Intel's NPU device plugin advertises
+                        (gpu.resourceName overrides it for another vendor's plugin): the
+                        readiness check looks for a node advertising it, and the pod requests
+                        one, so the plugin mounts the device. It currently pairs with the
+                        generic runtime.
                       enum:
                         - cpu
                         - metal
@@ -162,6 +201,7 @@ spec:
                         - rocm
                         - intel
                         - vulkan
+                        - npu
                       type: string
                     gpu:
                       description: GPU specifies GPU device requirements
@@ -466,9 +506,10 @@ spec:
                         prefetch has succeeded for the Model's current spec; meanwhile it
                         reports ModelPrefetched=False with reason WaitingForPrefetch (or
                         PrefetchFailed, with the live workload left as it was). Once staged, the
-                        serving pods mount the claim read-only with no downloader init
-                        container, and fail with PrefetchedFilesMissing rather than download on
-                        the serving node if a staged file is absent. Progress is reported per
+                        serving pods mount the weights at /models read-only with no downloader
+                        init container, and fail with PrefetchedFilesMissing rather than download
+                        on the serving node if a staged file is absent. The claim itself is
+                        writable only where the runtime cache is applied. Progress is reported per
                         claim in the Model's status.prefetch.
 
                         On a Model, it is equivalent to spec.prefetch: either field makes the
@@ -485,6 +526,114 @@ spec:
                         modelCache.claimName, or a source the downloader does not stage ahead
                         of time (s3://).
                       type: boolean
+                    runtimeCache:
+                      description: |-
+                        RuntimeCache keeps the runtime's compile and autotune caches on the
+                        cache claim this service mounts, under a per-service directory that no
+                        other service can reach. See RuntimeCacheSpec for the paths it covers,
+                        the variables that relocate them, and the cases where it is ignored.
+                      properties:
+                        enabled:
+                          description: |-
+                            Enabled keeps the runtime's compile and autotune caches on the model
+                            cache claim, so a restarted or rescheduled Pod skips the kernel builds
+                            and autotuning it would otherwise repeat.
+
+                            The serving Pod mounts the claim's
+                            _runtime-cache/<namespace>/<name> directory, read-write, at
+                            /runtime-cache (or at mountPath when one is set), and points the
+                            runtime's caches into it with the
+                            runtime's own environment variables: vLLM's VLLM_CACHE_ROOT,
+                            TRITON_CACHE_DIR, TILELANG_CACHE_DIR, TORCHINDUCTOR_CACHE_DIR and
+                            FLASHINFER_WORKSPACE_BASE, or SGLang's SGLANG_CACHE_DIR. The directory
+                            is per InferenceService and is never shared: these caches hold compiled
+                            shared objects the runtime loads.
+
+                            A spec.env entry naming one of those variables wins, and a volume in
+                            extraVolumeMounts mounted exactly at one of the runtimes' default cache
+                            paths takes that cache over; a volume at the mount root itself means the
+                            operator adds nothing.
+
+                            Emitted only where the serving Pod mounts a writable cache claim and the
+                            runtime implements a cache (vLLM and SGLang) or mountPath opts a runtime
+                            without a built-in list in. Everywhere else the field
+                            is reported as ignored with a RuntimeCacheUnsupported warning event, a
+                            claim with no writable access mode with a RuntimeCacheClaimReadOnly one,
+                            and a prefetched service whose own podSecurityContext.fsGroup is set to a
+                            value other than the operator's group, or to any value when the operator
+                            sets no fsGroup (--default-fsgroup=0), with a
+                            RuntimeCacheFSGroupMismatch one; with
+                            --model-cache-prep=never it is declined with a RuntimeCacheNeedsPrepare
+                            event. It cannot carry enabled: true beside persistence Ephemeral, which
+                            leaves no claim to keep a cache on. The operator never deletes the
+                            directory, and it counts against the claim's size alongside the weights.
+                          type: boolean
+                        mountPath:
+                          description: |-
+                            MountPath is where the serving Pod mounts the per-service cache
+                            directory. It defaults to /runtime-cache (#2636).
+
+                            vLLM and SGLang do not need it: the operator knows their cache
+                            variables and points them under its own root. Set it to relocate those
+                            caches under a path of your choosing; the variables then name paths
+                            under MountPath.
+
+                            It is also how a runtime with no built-in list of cache variables opts
+                            in — a generic image keeping its home directory on the claim, a KV
+                            cache save path, a disk conversation cache. The operator then mounts
+                            and creates the directory but injects no variables, because it cannot
+                            know which ones the image reads: point the runtime at MountPath with
+                            spec.env or the image's own configuration. Without a mountPath such a
+                            runtime is still declined with a RuntimeCacheUnsupported warning event.
+
+                            The path must be a clean absolute path: no empty, . or .. segments
+                            and no trailing slash, so what admission checks is what the Pod
+                            mounts. Control characters have no place in a mount path. It must
+                            not be /, and not /models or anything under it: that is the read-only
+                            weights mount. The reconciler additionally declines
+                            a path that names, after cleaning, or lands under a directory the
+                            Pod owns: /dev (device nodes), /proc, /sys, /run (including the
+                            shared-memory and endpoint-key mounts), and /draft (the draft-model
+                            remount). A runtime that stages no model by itself — generic, TGI,
+                            PersonaPlex — needs spec.stageModel: true, or the Pod mounts no claim.
+                            As with the default, the directory stays per service,
+                            and a volume in extraVolumeMounts mounted exactly at MountPath takes
+                            the feature over.
+                          maxLength: 4096
+                          type: string
+                          x-kubernetes-validations:
+                            - message: 'mountPath must be a clean absolute path without empty, . or .. segments, control characters, or a trailing slash, and it cannot be /, /dev/shm, /models or anything under /models: a dirty path would mount somewhere other than what admission checked, and those paths hide the Pod filesystem, the operator''s shared-memory mount, or the read-only weights mount'
+                              rule: self.matches('^/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*)(/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*))*$') && self != '/' && self != '/dev/shm' && self != '/models' && !self.startsWith('/models/')
+                      required:
+                        - enabled
+                      type: object
+                    size:
+                      description: |-
+                        Size overrides the operator's --model-cache-size flag (100Gi when the
+                        flag is unset too) for the model-cache PVC this operator creates for the
+                        service (#2448). A cluster serving both small and large models can then
+                        size each service's cache for its own model rather than for the largest
+                        one, without hand-managing a claimName PVC per service.
+
+                        It applies in perService mode only, to the per-service claim
+                        <isvc>-model-cache. When that claim already exists with a smaller
+                        storage request, the operator raises the request and the StorageClass
+                        expands the volume if its allowVolumeExpansion is true; a class that
+                        does not allow expansion rejects the request, which surfaces as a
+                        ModelCacheResizeRejected warning while the service keeps the claim as
+                        it is. A claim is grown only once it is Bound, because the request of a
+                        Pending claim is immutable. A smaller size never shrinks an existing
+                        claim. In shared mode the namespace has one claim that every service
+                        shares, so the field is ignored with a ModelCacheSizeIgnored warning.
+
+                        Mutually exclusive with claimName (the claim is user-owned) and with
+                        persistence Ephemeral (no PVC exists to size).
+                      maxLength: 64
+                      minLength: 1
+                      type: string
+                      x-kubernetes-validations:
+                        - message: size must be a positive Kubernetes quantity
+                          rule: isQuantity(self) && quantity(self).isGreaterThan(quantity('0'))
                     storageClassName:
                       description: |-
                         StorageClassName overrides the operator's --model-cache-storage-class
@@ -515,8 +664,14 @@ spec:
                       rule: '!(has(self.storageClassName) && has(self.claimName))'
                     - message: 'storageClassName cannot be set when persistence is Ephemeral: the weights land in an emptyDir and no PVC is created to class'
                       rule: '!(has(self.persistence) && self.persistence == ''Ephemeral'' && has(self.storageClassName))'
+                    - message: 'size cannot be set together with claimName: the named claim is user-owned and its size was chosen when the claim itself was created'
+                      rule: '!(has(self.size) && has(self.claimName))'
+                    - message: 'size cannot be set when persistence is Ephemeral: the weights land in an emptyDir and no PVC is created to size; bound the emptyDir with resources.ephemeralStorage instead'
+                      rule: '!(has(self.persistence) && self.persistence == ''Ephemeral'' && has(self.size))'
                     - message: 'prefetch cannot be set when persistence is Ephemeral: there is no cache volume to stage into'
                       rule: '!(has(self.persistence) && self.persistence == ''Ephemeral'' && has(self.prefetch) && self.prefetch)'
+                    - message: 'runtimeCache cannot be enabled when persistence is Ephemeral: the weights land in an emptyDir and no claim survives to keep the runtime''s compiled kernels on'
+                      rule: '!(has(self.persistence) && self.persistence == ''Ephemeral'' && has(self.runtimeCache) && self.runtimeCache.enabled)'
                 prefetch:
                   description: |-
                     Prefetch, when true on a remote (http/https/hf) source, makes the
@@ -524,7 +679,9 @@ spec:
                     InferenceService, via an owner-ref'd Job that reuses the serving
                     init-container download stack. The Model reads Downloading until the
                     Job completes and Ready after it, so a referencing service starts from
-                    a cache hit. A glob in spec.files is expanded from the repository
+                    a cache hit. With prefetchOCI set, the Job publishes to a registry instead
+                    and consumers use a separate oci:// Model with the published digest.
+                    A glob in spec.files is expanded from the repository
                     listing before the Job is built, as the serving path expands it.
 
                     The Job stages into spec.modelCache.claimName when set. Otherwise the
@@ -1431,6 +1588,48 @@ spec:
                     prefetch pod schedules to; without a selector the PV can bind to a
                     node the InferenceService never runs on (#1964).
                   type: object
+                prefetchOCI:
+                  description: |-
+                    PrefetchOCI publishes downloaded files as a container image instead of staging
+                    the Model into a PVC. Consumers use a separate oci:// Model pinned to the
+                    published digest. Setting this block enables publication without prefetch: true.
+                    At most 64 resolved files (including mmproj) may be published.
+                    Service-requested PVC prefetch remains independent.
+                  properties:
+                    ephemeralStorage:
+                      description: |-
+                        EphemeralStorage is the required node-local disk budget for downloading
+                        all selected files, with headroom for partial downloads and container logs.
+                        Applied to requests and limits on each Job container and to emptyDir.sizeLimit.
+                        No default is safe for both small and very large models.
+                      type: string
+                      x-kubernetes-validations:
+                        - message: ephemeralStorage must be a positive Kubernetes quantity
+                          rule: isQuantity(self) && quantity(self).isGreaterThan(quantity('0'))
+                    image:
+                      description: Image is a fully qualified registry/repository:tag destination (no oci:// prefix).
+                      minLength: 1
+                      type: string
+                    pushSecretRef:
+                      description: |-
+                        PushSecretRef names a kubernetes.io/dockerconfigjson Secret in the Model's
+                        namespace. It is mounted only in the publisher, never in the downloader.
+                      properties:
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                      type: object
+                      x-kubernetes-map-type: atomic
+                  required:
+                    - ephemeralStorage
+                    - image
+                  type: object
                 prefetchTolerations:
                   description: |-
                     PrefetchTolerations are applied to the prefetch Job's pod, and govern
@@ -1481,6 +1680,40 @@ spec:
                 quantization:
                   description: Quantization describes the quantization level (e.g., Q4_0, Q5_K_M, F16)
                   type: string
+                reclaimPolicy:
+                  default: Retain
+                  description: |-
+                    ReclaimPolicy says what happens to this Model's cached files when the
+                    Model is deleted, like a PersistentVolume's reclaim policy.
+
+                    - "Retain" (default): the files stay in the cache. Remove them with
+                      `llmkube cache clear`.
+                    - "Delete": the controller holds the Model with a finalizer and removes
+                      its cache directory from each cache claim that can hold it (the claim
+                      spec.modelCache.claimName names, the claims in status.prefetch, else
+                      the shared cache), with a short Job per claim. The directory is kept
+                      while an InferenceService in the namespace still references this
+                      Model, while a pod of this Model still mounts the claim, or while
+                      another Model has the same cache key: two Models with the same source
+                      share one directory. A Model that is itself being deleted with
+                      Delete does not count, so two such Models do not wait on each other.
+                      The controller then waits, and
+                      after the operator's --model-reclaim-timeout it lets the Model go and
+                      records a Warning event naming what was left behind.
+
+                    For a local source (file:// or an absolute path) the controller also
+                    removes the copy it keeps on its own cache volume, unless another
+                    Model, in any namespace, has the same source and is not itself being
+                    deleted with Delete.
+
+                    Delete removes nothing for a Model with no cache directory of its own:
+                    a metal or hailo:// Model, a pvc:// or oci:// source, a Hugging
+                    Face repository ID without spec.files, which the runtime downloads
+                    itself.
+                  enum:
+                    - Retain
+                    - Delete
+                  type: string
                 refreshPolicy:
                   default: IfNotPresent
                   description: |-
@@ -1523,7 +1756,8 @@ spec:
                   type: string
                 source:
                   description: |-
-                    Source defines where to obtain the model.
+                    Source defines where to obtain the model. It may be omitted when every
+                    files entry is an absolute http(s) or s3 object URL.
                     For GGUF models: URL or path to a .gguf file.
                     For MLX models: local directory path containing the model (config.json, weights).
                     Supported schemes: http://, https://, file://, pvc://, hf://, s3://, oci://, or absolute paths.
@@ -1537,6 +1771,9 @@ spec:
                         Kubernetes ImageVolume; requires Kubernetes >= 1.36 and containerd >= 2.1.0
                         or CRI-O >= 1.31 on the serving node; pin by digest)
                       - /mnt/models/Llama-3.2-3B-Instruct-4bit (MLX model directory)
+                      - hailo://qwen2.5-instruct:1.5b (a HEF in Hailo's GenAI model zoo, pulled and served
+                        by hailo-ollama through the host agent's ollama runtime; experimental,
+                        needs hardware.accelerator: metal)
 
                     Source may also name a repository or bucket PREFIX rather than a single
                     object. In that case spec.files selects which artifacts to stage from it,
@@ -1557,7 +1794,7 @@ spec:
                     tightly (#405). Workaround: pre-stage on a pvc://, or use the
                     equivalent https://huggingface.co/.../<filename>.gguf URL which
                     the runtime/init container resolves at deploy time.
-                  pattern: ^(https?|file|pvc|hf|s3|oci)://.*|^/[^\s]+$|^[a-zA-Z0-9][\w\-\.\/]+$
+                  pattern: ^(https?|file|pvc|hf|s3|oci|hailo)://.*|^/[^\s]+$|^[a-zA-Z0-9][\w\-\.\/]+$
                   type: string
                 sourceSecretRef:
                   description: |-
@@ -1594,24 +1831,30 @@ spec:
                       type: string
                   type: object
                   x-kubernetes-map-type: atomic
-              required:
-                - source
               type: object
               x-kubernetes-validations:
+                - message: source is required unless every files entry is an absolute http(s) or s3 URL and mmproj is unset
+                  rule: has(self.source) || (has(self.files) && self.files.size() > 0 && self.files.all(f, f.matches('^(https?|s3)://')) && !has(self.mmproj))
                 - message: 'sha256 verifies a single artifact: it cannot be combined with files or mmproj, or with a pre-staged oci:// source (use fileSha256 for multi-file staging)'
-                  rule: '!((has(self.sha256) && self.sha256.size() > 0) && ((has(self.files) && self.files.size() > 0) || (has(self.mmproj) && self.mmproj.size() > 0) || self.source.startsWith(''oci://'')))'
+                  rule: '!((has(self.sha256) && self.sha256.size() > 0) && ((has(self.files) && self.files.size() > 0) || (has(self.mmproj) && self.mmproj.size() > 0) || (has(self.source) && self.source.startsWith(''oci://''))))'
                 - message: 'fileSha256 requires spec.files: it names the expected digest of each staged artifact'
                   rule: '!has(self.fileSha256) || self.fileSha256.size() == 0 || (has(self.files) && self.files.size() > 0)'
                 - message: fileSha256 cannot verify a pre-staged oci:// artifact, which is already pinned by its image digest
-                  rule: '!(has(self.fileSha256) && self.fileSha256.size() > 0 && self.source.startsWith(''oci://''))'
+                  rule: '!(has(self.fileSha256) && self.fileSha256.size() > 0 && (has(self.source) && self.source.startsWith(''oci://'')))'
                 - message: 'fileSha256 needs concrete file paths: a glob cannot be keyed to an unknown expanded name'
-                  rule: '!has(self.fileSha256) || self.fileSha256.size() == 0 || !has(self.files) || self.files.all(f, !f.contains(''*'') && !f.contains(''?'') && !f.contains(''[''))'
+                  rule: '!has(self.fileSha256) || self.fileSha256.size() == 0 || !has(self.files) || self.files.all(f, f.matches(''^(https?|s3)://'') || (!f.contains(''*'') && !f.contains(''?'') && !f.contains(''['')))'
                 - message: every fileSha256 key must name a spec.files entry or spec.mmproj
                   rule: '!has(self.fileSha256) || self.fileSha256.size() == 0 || self.fileSha256.all(k, (has(self.files) && self.files.exists(f, f == k)) || (has(self.mmproj) && self.mmproj == k))'
                 - message: fileSha256 keys must not contain whitespace
                   rule: '!has(self.fileSha256) || self.fileSha256.size() == 0 || self.fileSha256.all(k, !k.matches(''[[:space:]]''))'
+                - message: 'downloadMaxInFlightSize caps what the downloadConcurrency workers hold at once: it requires downloadConcurrency above 1'
+                  rule: '!has(self.downloadMaxInFlightSize) || (has(self.downloadConcurrency) && self.downloadConcurrency > 1)'
+                - message: 'downloadConcurrency sets how many spec.files the downloader stages at once: it requires spec.files, and a pvc:// or oci:// source is not downloaded'
+                  rule: '!has(self.downloadConcurrency) || (has(self.files) && self.files.size() > 0 && (!has(self.source) || (!self.source.startsWith(''pvc://'') && !self.source.startsWith(''oci://''))))'
                 - message: 'prefetch cannot be combined with modelCache.persistence Ephemeral: there is no cache volume to stage into'
                   rule: '!(has(self.prefetch) && self.prefetch && has(self.modelCache) && has(self.modelCache.persistence) && self.modelCache.persistence == ''Ephemeral'')'
+                - message: prefetchOCI cannot be combined with modelCache; configure service caches on InferenceService
+                  rule: '!has(self.prefetchOCI) || !has(self.modelCache)'
             status:
               description: status defines the observed state of Model
               properties:
@@ -1629,10 +1872,14 @@ spec:
                     Each condition has a unique type and reflects the status of a specific aspect of the resource.
 
                     Standard condition types include:
-                    - "Available": the model is downloaded and ready for use
+                    - "Available": the model is ready for use. A source the controller caches
+                      itself is downloaded by then; a remote source is fetched by the serving
+                      pod when it starts, so the download can still be running
                     - "Progressing": the model is being downloaded or processed
                     - "Degraded": the model download or setup failed
-                    - "SourceDrifted": the upstream source bytes differ from the cached copy
+                    - "SourceDrifted": the upstream source differs from what the controller
+                      last recorded: its cached copy for a source it caches, otherwise the
+                      fingerprint it recorded
 
                     The status of each condition is one of True, False, or Unknown.
                   items:
@@ -1729,6 +1976,16 @@ spec:
                         it as unknown and derive it when needed.
                       format: int64
                       type: integer
+                    kvHeadLayers:
+                      description: |-
+                        KVHeadLayers is the KV head count summed over the layers that hold a KV
+                        cache, for a model whose layout is not blockCount layers of headCountKV
+                        heads (a hybrid with recurrent layers). 0 means the layout is the plain
+                        one, the header was unreadable, or an older controller wrote the status:
+                        consumers then charge every layer by headCountKV, which over-charges a
+                        hybrid and never under-charges it.
+                      format: int64
+                      type: integer
                     layerCount:
                       description: LayerCount is the number of transformer layers/blocks
                       format: int64
@@ -1739,9 +1996,40 @@ spec:
                     modelName:
                       description: ModelName is the model name as stored in the GGUF file
                       type: string
+                    poolingType:
+                      description: |-
+                        PoolingType is the GGUF's <arch>.pooling_type as a llama-server
+                        --pooling value (none, mean, cls, last or rank), or "unspecified" when
+                        the GGUF has no such key. llama.cpp loads a GGUF without the key with
+                        pooling none, which /v1/embeddings rejects, so an embedding-mode
+                        llamacpp InferenceService on such a Model gets --pooling last unless
+                        spec.extraArgs sets --pooling or spec.metadataOverrides sets
+                        <arch>.pooling_type for the Model's architecture.
+                        Empty means unknown: an unrecognized value, or a source whose header
+                        the controller never reads (pvc://, oci://, a HuggingFace repo). Pooling
+                        is then left to llama.cpp, and spec.extraArgs is the way to set it. A
+                        Ready Model whose status.gguf was written before this field existed, on
+                        a cached local file or an http(s) or s3 source, has its GGUF header read
+                        again once and the value recorded.
+                      enum:
+                        - none
+                        - mean
+                        - cls
+                        - last
+                        - rank
+                        - unspecified
+                      type: string
                     quantization:
                       description: Quantization is the quantization type (e.g., "Q4_K_M", "Q5_K_M")
                       type: string
+                    recurrentStatePerSeq:
+                      description: |-
+                        RecurrentStatePerSeq is the state all recurrent layers hold per
+                        sequence, in bytes, for the same hybrids. 0 means the model has no
+                        recurrent layer, or its state is not described by the generic
+                        convolution + SSM formula, and it is charged like an attention layer.
+                      format: int64
+                      type: integer
                     tensorCount:
                       description: TensorCount is the number of tensors in the model
                       format: int64
@@ -1854,6 +2142,39 @@ spec:
                   x-kubernetes-list-map-keys:
                     - claimName
                   x-kubernetes-list-type: map
+                prefetchOCI:
+                  description: PrefetchOCI records the published image and the files it contains.
+                  properties:
+                    files:
+                      description: Files contains image-root-relative paths, with the primary file first.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    fingerprint:
+                      description: Fingerprint identifies the source, file set and destination of this publication.
+                      type: string
+                    image:
+                      description: Image is the published oci://registry/repository@sha256:... reference.
+                      type: string
+                    jobName:
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      type: integer
+                    phase:
+                      description: Phase is Pending, Running, Succeeded or Failed.
+                      enum:
+                        - Pending
+                        - Running
+                        - Succeeded
+                        - Failed
+                      type: string
+                  required:
+                    - phase
+                  type: object
                 sha256:
                   description: |-
                     SHA256 is the computed SHA256 hash of the model file.

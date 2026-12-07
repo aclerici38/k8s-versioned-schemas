@@ -3984,7 +3984,7 @@
           ]
         },
         "mode": {
-          "description": "Mode selects how the model is served: \"chat\" (default) for\nchat/completion, \"embedding\" for /v1/embeddings, \"rerank\" for /v1/rerank.\nFor the llamacpp runtime it auto-appends the required flags (embedding -\u003e\n--embedding --pooling last; rerank -\u003e --reranking --embedding --pooling\nrank); any flag already set in spec.extraArgs wins. When unset, the mode is\ninferred from spec.extraArgs / spec.endpoint.path. The resolved value is\nalways reported in status.mode.",
+          "description": "Mode selects how the model is served: \"chat\" (default) for\nchat/completion, \"embedding\" for /v1/embeddings, \"rerank\" for /v1/rerank.\nFor the llamacpp runtime it auto-appends the required flags (embedding -\u003e\n--embedding; rerank -\u003e --reranking --embedding --pooling rank); any flag\nalready set in spec.extraArgs wins. Embedding pooling follows the GGUF's\npooling_type metadata. When the Model's status.gguf.poolingType is\n\"unspecified\" (the GGUF has no pooling_type), embedding also gets\n--pooling last, since llama.cpp would otherwise use pooling none and\n/v1/embeddings would fail with \"Pooling type 'none' is not OAI\ncompatible\". Set extraArgs: [\"--pooling\", \"\u003cvalue\u003e\"] to choose another\nvalue, or for a Model whose status has no poolingType because its\nsource is one whose header the controller never reads (pvc://, oci://,\na HuggingFace repo).\nWhen unset, the mode is inferred from spec.extraArgs / spec.endpoint.path.\nThe resolved value is always reported in status.mode.",
           "enum": [
             "chat",
             "embedding",
@@ -4020,10 +4020,56 @@
               ]
             },
             "prefetch": {
-              "description": "Prefetch asks for the Model's weights to be staged into this cache claim\nby a prefetch Job before any serving pod consumes them.\n\nOn an InferenceService, the operator runs the referenced Model's\nprefetch Job against this service's resolved cache claim (claimName,\nelse the Model's spec.modelCache.claimName, else the operator cache),\nplaced by the Model's prefetchNodeSelector, prefetchTolerations and\nprefetchAffinity, whether or not the Model sets spec.prefetch. The\nservice creates no pods, and rolls no new pod template, until that\nprefetch has succeeded for the Model's current spec; meanwhile it\nreports ModelPrefetched=False with reason WaitingForPrefetch (or\nPrefetchFailed, with the live workload left as it was). Once staged, the\nserving pods mount the claim read-only with no downloader init\ncontainer, and fail with PrefetchedFilesMissing rather than download on\nthe serving node if a staged file is absent. Progress is reported per\nclaim in the Model's status.prefetch.\n\nOn a Model, it is equivalent to spec.prefetch: either field makes the\nModel stage itself into its own modelCache.claimName.\n\nCannot be set with persistence Ephemeral: an emptyDir cannot be\nprefetched. Reported as PrefetchNotApplicable, and not waited for, only\nwhere nothing downloads at serve time: Metal (no cache claim is\nmounted) and pre-staged sources (pvc://, oci://, local paths). A\nrequest the pods could not consume is refused and held as\nPrefetchUnsupported: model caching disabled on the operator, a runtime\nthe operator does not stage, a spec.speculativeDecoding.draftModelRef or a\nspec.vllmConfig.speculative.model, a multiNode member with its own\nmodelCache.claimName, or a source the downloader does not stage ahead\nof time (s3://).",
+              "description": "Prefetch asks for the Model's weights to be staged into this cache claim\nby a prefetch Job before any serving pod consumes them.\n\nOn an InferenceService, the operator runs the referenced Model's\nprefetch Job against this service's resolved cache claim (claimName,\nelse the Model's spec.modelCache.claimName, else the operator cache),\nplaced by the Model's prefetchNodeSelector, prefetchTolerations and\nprefetchAffinity, whether or not the Model sets spec.prefetch. The\nservice creates no pods, and rolls no new pod template, until that\nprefetch has succeeded for the Model's current spec; meanwhile it\nreports ModelPrefetched=False with reason WaitingForPrefetch (or\nPrefetchFailed, with the live workload left as it was). Once staged, the\nserving pods mount the weights at /models read-only with no downloader\ninit container, and fail with PrefetchedFilesMissing rather than download\non the serving node if a staged file is absent. The claim itself is\nwritable only where the runtime cache is applied. Progress is reported per\nclaim in the Model's status.prefetch.\n\nOn a Model, it is equivalent to spec.prefetch: either field makes the\nModel stage itself into its own modelCache.claimName.\n\nCannot be set with persistence Ephemeral: an emptyDir cannot be\nprefetched. Reported as PrefetchNotApplicable, and not waited for, only\nwhere nothing downloads at serve time: Metal (no cache claim is\nmounted) and pre-staged sources (pvc://, oci://, local paths). A\nrequest the pods could not consume is refused and held as\nPrefetchUnsupported: model caching disabled on the operator, a runtime\nthe operator does not stage, a spec.speculativeDecoding.draftModelRef or a\nspec.vllmConfig.speculative.model, a multiNode member with its own\nmodelCache.claimName, or a source the downloader does not stage ahead\nof time (s3://).",
               "type": [
                 "boolean",
                 "null"
+              ]
+            },
+            "runtimeCache": {
+              "additionalProperties": false,
+              "description": "RuntimeCache keeps the runtime's compile and autotune caches on the\ncache claim this service mounts, under a per-service directory that no\nother service can reach. See RuntimeCacheSpec for the paths it covers,\nthe variables that relocate them, and the cases where it is ignored.",
+              "properties": {
+                "enabled": {
+                  "description": "Enabled keeps the runtime's compile and autotune caches on the model\ncache claim, so a restarted or rescheduled Pod skips the kernel builds\nand autotuning it would otherwise repeat.\n\nThe serving Pod mounts the claim's\n_runtime-cache/\u003cnamespace\u003e/\u003cname\u003e directory, read-write, at\n/runtime-cache (or at mountPath when one is set), and points the\nruntime's caches into it with the\nruntime's own environment variables: vLLM's VLLM_CACHE_ROOT,\nTRITON_CACHE_DIR, TILELANG_CACHE_DIR, TORCHINDUCTOR_CACHE_DIR and\nFLASHINFER_WORKSPACE_BASE, or SGLang's SGLANG_CACHE_DIR. The directory\nis per InferenceService and is never shared: these caches hold compiled\nshared objects the runtime loads.\n\nA spec.env entry naming one of those variables wins, and a volume in\nextraVolumeMounts mounted exactly at one of the runtimes' default cache\npaths takes that cache over; a volume at the mount root itself means the\noperator adds nothing.\n\nEmitted only where the serving Pod mounts a writable cache claim and the\nruntime implements a cache (vLLM and SGLang) or mountPath opts a runtime\nwithout a built-in list in. Everywhere else the field\nis reported as ignored with a RuntimeCacheUnsupported warning event, a\nclaim with no writable access mode with a RuntimeCacheClaimReadOnly one,\nand a prefetched service whose own podSecurityContext.fsGroup is set to a\nvalue other than the operator's group, or to any value when the operator\nsets no fsGroup (--default-fsgroup=0), with a\nRuntimeCacheFSGroupMismatch one; with\n--model-cache-prep=never it is declined with a RuntimeCacheNeedsPrepare\nevent. It cannot carry enabled: true beside persistence Ephemeral, which\nleaves no claim to keep a cache on. The operator never deletes the\ndirectory, and it counts against the claim's size alongside the weights.",
+                  "type": "boolean"
+                },
+                "mountPath": {
+                  "description": "MountPath is where the serving Pod mounts the per-service cache\ndirectory. It defaults to /runtime-cache (#2636).\n\nvLLM and SGLang do not need it: the operator knows their cache\nvariables and points them under its own root. Set it to relocate those\ncaches under a path of your choosing; the variables then name paths\nunder MountPath.\n\nIt is also how a runtime with no built-in list of cache variables opts\nin — a generic image keeping its home directory on the claim, a KV\ncache save path, a disk conversation cache. The operator then mounts\nand creates the directory but injects no variables, because it cannot\nknow which ones the image reads: point the runtime at MountPath with\nspec.env or the image's own configuration. Without a mountPath such a\nruntime is still declined with a RuntimeCacheUnsupported warning event.\n\nThe path must be a clean absolute path: no empty, . or .. segments\nand no trailing slash, so what admission checks is what the Pod\nmounts. Control characters have no place in a mount path. It must\nnot be /, and not /models or anything under it: that is the read-only\nweights mount. The reconciler additionally declines\na path that names, after cleaning, or lands under a directory the\nPod owns: /dev (device nodes), /proc, /sys, /run (including the\nshared-memory and endpoint-key mounts), and /draft (the draft-model\nremount). A runtime that stages no model by itself — generic, TGI,\nPersonaPlex — needs spec.stageModel: true, or the Pod mounts no claim.\nAs with the default, the directory stays per service,\nand a volume in extraVolumeMounts mounted exactly at MountPath takes\nthe feature over.",
+                  "maxLength": 4096,
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "mountPath must be a clean absolute path without empty, . or .. segments, control characters, or a trailing slash, and it cannot be /, /dev/shm, /models or anything under /models: a dirty path would mount somewhere other than what admission checked, and those paths hide the Pod filesystem, the operator's shared-memory mount, or the read-only weights mount",
+                      "rule": "self.matches('^/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*)(/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*))*$') \u0026\u0026 self != '/' \u0026\u0026 self != '/dev/shm' \u0026\u0026 self != '/models' \u0026\u0026 !self.startsWith('/models/')"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "enabled"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Size overrides the operator's --model-cache-size flag (100Gi when the\nflag is unset too) for the model-cache PVC this operator creates for the\nservice (#2448). A cluster serving both small and large models can then\nsize each service's cache for its own model rather than for the largest\none, without hand-managing a claimName PVC per service.\n\nIt applies in perService mode only, to the per-service claim\n\u003cisvc\u003e-model-cache. When that claim already exists with a smaller\nstorage request, the operator raises the request and the StorageClass\nexpands the volume if its allowVolumeExpansion is true; a class that\ndoes not allow expansion rejects the request, which surfaces as a\nModelCacheResizeRejected warning while the service keeps the claim as\nit is. A claim is grown only once it is Bound, because the request of a\nPending claim is immutable. A smaller size never shrinks an existing\nclaim. In shared mode the namespace has one claim that every service\nshares, so the field is ignored with a ModelCacheSizeIgnored warning.\n\nMutually exclusive with claimName (the claim is user-owned) and with\npersistence Ephemeral (no PVC exists to size).",
+              "maxLength": 64,
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-kubernetes-validations": [
+                {
+                  "message": "size must be a positive Kubernetes quantity",
+                  "rule": "isQuantity(self) \u0026\u0026 quantity(self).isGreaterThan(quantity('0'))"
+                }
               ]
             },
             "storageClassName": {
@@ -4054,8 +4100,20 @@
               "rule": "!(has(self.persistence) \u0026\u0026 self.persistence == 'Ephemeral' \u0026\u0026 has(self.storageClassName))"
             },
             {
+              "message": "size cannot be set together with claimName: the named claim is user-owned and its size was chosen when the claim itself was created",
+              "rule": "!(has(self.size) \u0026\u0026 has(self.claimName))"
+            },
+            {
+              "message": "size cannot be set when persistence is Ephemeral: the weights land in an emptyDir and no PVC is created to size; bound the emptyDir with resources.ephemeralStorage instead",
+              "rule": "!(has(self.persistence) \u0026\u0026 self.persistence == 'Ephemeral' \u0026\u0026 has(self.size))"
+            },
+            {
               "message": "prefetch cannot be set when persistence is Ephemeral: there is no cache volume to stage into",
               "rule": "!(has(self.persistence) \u0026\u0026 self.persistence == 'Ephemeral' \u0026\u0026 has(self.prefetch) \u0026\u0026 self.prefetch)"
+            },
+            {
+              "message": "runtimeCache cannot be enabled when persistence is Ephemeral: the weights land in an emptyDir and no claim survives to keep the runtime's compiled kernels on",
+              "rule": "!(has(self.persistence) \u0026\u0026 self.persistence == 'Ephemeral' \u0026\u0026 has(self.runtimeCache) \u0026\u0026 self.runtimeCache.enabled)"
             }
           ]
         },
@@ -4162,6 +4220,73 @@
               "minItems": 2,
               "type": "array"
             },
+            "memory": {
+              "additionalProperties": false,
+              "description": "Memory looks after each member node's memory: it can prepare it right\nbefore the member's runtime starts (a page-cache drop and vm sysctls)\nand watch it for as long as the member runs (a sidecar that flushes the\npage cache and can suspend the group). Unset adds nothing to the member\npods.",
+              "properties": {
+                "dropPageCacheBeforeBoot": {
+                  "description": "DropPageCacheBeforeBoot syncs and drops the node's page cache after the\nmember has staged its weights and before its runtime container starts.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "flushBelowMemFree": {
+                  "description": "FlushBelowMemFree drops the node's page cache while the member runs\nwhenever MemFree falls below it and there is page cache to drop (more\nthan 512Mi of Cached that is not Shmem), with at least 5 seconds between\ntwo drops.\nPage cache that regrows while serving (row reads from weights on disk)\nis the memory a unified-memory GPU then cannot allocate. Setting it, or\nSuspendBelowMemFree, adds a privileged sidecar, multinode-memory-guard,\nto every member pod.\nA quantity of at least 1Mi, e.g. \"4Gi\". Omit the field to turn the\nflusher off: the API server rejects \"0\" and anything under 1Mi.",
+                  "maxLength": 32,
+                  "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "flushBelowMemFree must be a quantity of at least 1Mi; omit it to turn the flusher off",
+                      "rule": "isQuantity(self) \u0026\u0026 quantity(self).compareTo(quantity('1Mi')) \u003e= 0"
+                    }
+                  ]
+                },
+                "suspendBelowMemFree": {
+                  "description": "SuspendBelowMemFree suspends the group once when a member's MemFree\nstays below it for 10 seconds, even after a last page-cache drop: the\noperator sets spec.suspend to true and records a Warning event, so the\nmembers are deleted cleanly instead of starving the GPU allocator.\nSetting spec.suspend back to false starts the group again and re-arms\nthe guard. The guard is armed from the moment every member's runtime\ncontainer is running, so it also watches the weight load. Set it well\nabove the kernel's high watermark: a node with nothing left to reclaim\nstalls near that mark, and a lower floor fires too late.\nA floor above what the node can ever have free suspends the group\nshortly after every start.\nA quantity of at least 1Mi, e.g. \"8Gi\". Omit the field to turn the\nguard off: the API server rejects \"0\" and anything under 1Mi.",
+                  "maxLength": 32,
+                  "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "suspendBelowMemFree must be a quantity of at least 1Mi; omit it to turn the guard off",
+                      "rule": "isQuantity(self) \u0026\u0026 quantity(self).compareTo(quantity('1Mi')) \u003e= 0"
+                    }
+                  ]
+                },
+                "sysctls": {
+                  "additionalProperties": {
+                    "description": "MultiNodeSysctlValue is the value written for one sysctl: a non-negative\ninteger. It is a type of its own so the schema can bound it; the key rule\nabove is CEL, whose cost budget an unbounded value would exceed.",
+                    "maxLength": 20,
+                    "pattern": "^[0-9]+$",
+                    "type": "string"
+                  },
+                  "description": "Sysctls are kernel memory settings written on the member's node before\nthe drop, each logged with its value before and after. Keys are vm.*\nnames (vm.min_free_kbytes, vm.watermark_scale_factor); values are\nnon-negative integers. They are not restored when the group goes away.",
+                  "maxProperties": 16,
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "sysctls keys must be vm.\u003cname\u003e (lowercase letters, digits, '_')",
+                      "rule": "self.all(k, k.matches('^vm[.][a-z0-9_]+$'))"
+                    }
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "rdmaResource": {
               "description": "RDMAResource is an extended resource name advertised by an RDMA device\nplugin (e.g. rdma/rdma_shared_device_a). When set, every member requests\none and gets CAP_IPC_LOCK, which NCCL needs to pin registered memory.",
               "type": [
@@ -4233,9 +4358,9 @@
           ]
         },
         "parallelSlots": {
-          "description": "ParallelSlots sets the number of concurrent request slots for the llama.cpp\nserver (--parallel flag). Each slot processes one request independently;\nhigher values use more KV cache memory. If not specified, the operator\nomits --parallel and llama.cpp picks an auto value (currently 4).",
+          "description": "ParallelSlots sets how many requests one replica serves concurrently:\nllama.cpp --parallel, vLLM and vllm-swift --max-num-seqs, mlx-server\n--max-slots. More slots use more KV cache memory. If not specified, the\noperator omits the flag and the runtime picks its own default (llama.cpp:\nauto, currently 4). Values above 64 are accepted for vllm and vllm-swift\nonly, whose batch schedulers are sized in the hundreds.",
           "format": "int32",
-          "maximum": 64,
+          "maximum": 1024,
           "minimum": 1,
           "type": [
             "integer",
@@ -5514,6 +5639,15 @@
             "null"
           ]
         },
+        "schedulerName": {
+          "description": "SchedulerName names the scheduler that places the inference Pods, in the\nsame form as a Pod's spec.schedulerName (for example \"kai-scheduler\");\nunset leaves the default scheduler in charge. A non-empty value must be a\nDNS-1123 subdomain, which is stricter than the API server's own rule for\na Pod: it accepts any string there and leaves a Pod whose scheduler does\nnot exist Pending, so the check fails on the InferenceService instead.\n\nIt is set on the serving Pod template, so spec.multiNode member Pods\ncarry it too; each member is pinned to its node with spec.nodeName,\nwhich bypasses the scheduler. The model prefetch and file-listing Jobs,\nthe ModelRouter proxy and the metal relay Deployment stay on the default\nscheduler, and a Metal service's inference process runs outside any Pod.",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "securityContext": {
           "additionalProperties": false,
           "description": "SecurityContext defines container-level security attributes for the inference container.",
@@ -6103,7 +6237,7 @@
               ]
             },
             "toolCallParser": {
-              "description": "Agentic glue\nToolCallParser selects the tool-call extraction format. For foreman\ntool-loop workloads. Maps to SGLang --tool-call-parser flag.\n\nglm and glm45 both select the GLM-4.5/4.7 MoE detector; SGLang\nv0.5.15.post1 also logs a deprecation warning for a passed glm45 and\nrewrites it to glm (server_args.py), so either spelling works. qwen3 and\nfunctionary are kept for objects written against earlier LLMKube\nreleases: no SGLang release checked registers either, so the server\nexits at startup with an invalid-choice error, and SGLangSpecValid\nreports them with reason ToolCallParserUnsupported. qwen25 covers Qwen3\nmodels; qwen3_coder covers Qwen3-Coder and Qwen3.5 or newer.",
+              "description": "Agentic glue\nToolCallParser selects the tool-call extraction format. For agentic\ntool-loop workloads. Maps to SGLang --tool-call-parser flag.\n\nglm and glm45 both select the GLM-4.5/4.7 MoE detector; SGLang\nv0.5.15.post1 also logs a deprecation warning for a passed glm45 and\nrewrites it to glm (server_args.py), so either spelling works. qwen3 and\nfunctionary are kept for objects written against earlier LLMKube\nreleases: no SGLang release checked registers either, so the server\nexits at startup with an invalid-choice error, and SGLangSpecValid\nreports them with reason ToolCallParserUnsupported. qwen25 covers Qwen3\nmodels; qwen3_coder covers Qwen3-Coder and Qwen3.5 or newer.",
               "enum": [
                 "llama3",
                 "qwen3",
@@ -6208,7 +6342,7 @@
         },
         "speculativeDecoding": {
           "additionalProperties": false,
-          "description": "SpeculativeDecoding configures speculative decoding for the llama.cpp\nruntime using MTP (Multi-Token Prediction) or draft-model decoding.\nMaps to llama.cpp --spec-type and --spec-draft-n-max flags. Only the\n\"llamacpp\" runtime supports this field; other runtimes must not set it.",
+          "description": "SpeculativeDecoding configures speculative decoding for the llama.cpp\nruntime using MTP (Multi-Token Prediction) or draft-model decoding.\nMaps to llama.cpp --spec-type and --spec-draft-n-max flags. The\n\"tensorfold\" runtime reads only draftModelRef (with a draft type such as\ndraft-dflash): the operator stages that Model and passes its directory\nto --drafter; draftModel and numSpeculativeTokens are not used there.\nOther runtimes must not set it.",
           "properties": {
             "draftModel": {
               "description": "DraftModel names a file already present in the target model's spec.files\nthat holds the draft weights (e.g. the dflash-kquant.gguf companion\ndrafter Meta ships next to the main GGUF for Muse Glimmer). The operator\nresolves its staged in-container path the same way it does for\nModel.mmproj and passes it to llama.cpp as -md, so the manifest never\nhas to name a content-hash cache directory that is unknowable before the\nfirst reconcile and moves whenever the file set changes (#1495).\n\nUse DraftModel when the drafter is a companion file in the same Model and\nDraftModelRef when it is a separate Model CR; the two are mutually\nexclusive.",
@@ -6312,6 +6446,30 @@
           "description": "Suspend stops the inference workload without losing the desired\nreplica count: the serving Deployment (or metal process) is scaled to\nzero while spec.replicas is preserved, and the service reports phase\nSuspended. Intended for external admission controllers (for example\nthe Kueue integration, which holds a queue-labeled service suspended\nuntil its ClusterQueue admits it). Defaults to false.",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "tensorFoldConfig": {
+          "additionalProperties": false,
+          "description": "TensorFoldConfig holds configuration for the TensorFold runtime on GPU\nnodes. Only used when Runtime is \"tensorfold\" and the Model is not a\nMetal Model (those are served by the metal-agent).",
+          "properties": {
+            "dropPageCacheBeforeBoot": {
+              "description": "DropPageCacheBeforeBoot syncs and drops the node's page cache after the\npod has staged its weights and right before the engine starts. On a GPU\nthat shares host memory, staged weights stay in the page cache, which\nCUDA's free memory does not count, so the engine can refuse a start on a\nnode with plenty available but little free. It adds one privileged init\ncontainer (the namespace's Pod Security level must allow privileged\npods), and the drop is node-wide, as with\nspec.multiNode.memory.dropPageCacheBeforeBoot.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "unifiedMemory": {
+              "description": "UnifiedMemory says the GPU shares host memory (DGX Spark, GB10). There\nthe pod's memory limit does not bound CUDA allocations, so the operator\ncaps the engine itself: TENSORFOLD_CUDA_MEMORY_LIMIT_GB is set to the\npod's memory limit less a tenth of it (at least 4 GiB), in whole GiB.\nLeave it unset on a discrete GPU, where the pod's memory is host RAM and\nsays nothing about the card. A TENSORFOLD_CUDA_MEMORY_LIMIT_GB entry in\nspec.env wins over the derived value.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
             "null"
           ]
         },
@@ -6883,6 +7041,10 @@
       "type": "object",
       "x-kubernetes-validations": [
         {
+          "message": "parallelSlots above 64 is supported for runtime vllm and vllm-swift only",
+          "rule": "!has(self.parallelSlots) || self.parallelSlots \u003c= 64 || (has(self.runtime) \u0026\u0026 self.runtime in ['vllm','vllm-swift'])"
+        },
+        {
           "message": "multiNode serves one group: replicas must be 1 or unset",
           "rule": "!has(self.multiNode) || !has(self.replicas) || self.replicas \u003c= 1"
         },
@@ -6901,6 +7063,14 @@
         {
           "message": "with spec.command set, LLMKube cannot configure SGLang endpoint authentication; drop spec.command, or remove endpoint.apiKeySecretRef and configure authentication in your custom command",
           "rule": "!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef) || !has(self.runtime) || self.runtime != 'sglang' || !has(self.command) || self.command.size() == 0"
+        },
+        {
+          "message": "tensorFoldConfig is only used with runtime tensorfold",
+          "rule": "!has(self.tensorFoldConfig) || (has(self.runtime) \u0026\u0026 self.runtime == 'tensorfold')"
+        },
+        {
+          "message": "tensorFoldConfig.unifiedMemory needs resources.memory or resources.hostMemory: the engine's CUDA cap is derived from the pod's memory limit",
+          "rule": "!has(self.tensorFoldConfig) || !has(self.tensorFoldConfig.unifiedMemory) || !self.tensorFoldConfig.unifiedMemory || (has(self.resources) \u0026\u0026 (has(self.resources.memory) || has(self.resources.hostMemory)))"
         }
       ]
     },
