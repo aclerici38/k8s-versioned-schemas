@@ -5,17 +5,17 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.18.0
-  name: tektonresults.operator.tekton.dev
+  name: tektonpruners.operator.tekton.dev
   labels:
-    version: "devel"
-    operator.tekton.dev/release: "devel"
+    version: "v0.82.2"
+    operator.tekton.dev/release: "v0.82.2"
 spec:
   group: operator.tekton.dev
   names:
-    kind: TektonResult
-    listKind: TektonResultList
-    plural: tektonresults
-    singular: tektonresult
+    kind: TektonPruner
+    listKind: TektonPrunerList
+    plural: tektonpruners
+    singular: tektonpruner
   scope: Cluster
   versions:
     - additionalPrinterColumns:
@@ -31,7 +31,7 @@ spec:
       name: v1alpha1
       schema:
         openAPIV3Schema:
-          description: TektonResult is the Schema for the tektonresults API
+          description: TektonPruner is the Schema for the TektonPruner API
           properties:
             apiVersion:
               description: |-
@@ -51,14 +51,9 @@ spec:
             metadata:
               type: object
             spec:
-              description: TektonResultSpec defines the desired state of TektonResult
               properties:
-                auth_disable:
-                  type: boolean
-                auth_impersonate:
-                  type: boolean
                 config:
-                  description: Config holds the configuration for resources created by TektonResult
+                  description: Config holds the configuration for resources created by TektonPruner
                   properties:
                     nodeSelector:
                       additionalProperties:
@@ -106,75 +101,128 @@ spec:
                         type: object
                       type: array
                   type: object
-                db_enable_auto_migration:
-                  type: boolean
-                db_host:
-                  type: string
-                db_name:
-                  type: string
-                db_port:
-                  type: integer
-                db_secret_name:
-                  type: string
-                db_secret_password_key:
-                  type: string
-                db_secret_user_key:
-                  type: string
-                db_sslmode:
-                  type: string
-                db_sslrootcert:
-                  type: string
                 disabled:
-                  description: enable or disable Result Component
+                  description: enable or disable TektonPruner Component
                   type: boolean
-                gcs_bucket_name:
-                  type: string
-                gcs_creds_secret_key:
-                  type: string
-                gcs_creds_secret_name:
-                  type: string
-                is_external_db:
-                  type: boolean
-                log_level:
-                  type: string
-                logging_plugin_api_url:
-                  type: string
-                logging_plugin_ca_cert:
-                  type: string
-                logging_plugin_forwarder_delay_duration:
-                  type: integer
-                logging_plugin_multipart_regex:
-                  type: string
-                logging_plugin_namespace_key:
-                  type: string
-                logging_plugin_proxy_path:
-                  type: string
-                logging_plugin_query_limit:
-                  type: integer
-                logging_plugin_query_params:
-                  type: string
-                logging_plugin_static_labels:
-                  type: string
-                logging_plugin_tls_verification_disable:
-                  type: boolean
-                logging_plugin_token_path:
-                  type: string
-                logging_pvc_name:
-                  type: string
-                logs_api:
-                  type: boolean
-                logs_buffer_size:
-                  type: integer
-                logs_path:
-                  type: string
-                logs_type:
-                  type: string
-                loki_stack_name:
-                  type: string
-                loki_stack_namespace:
-                  type: string
+                global-config:
+                  description: |-
+                    GlobalConfig represents the global ConfigMap (tekton-pruner-default-spec)
+                    Root-level fields are defaults; Namespaces map is for per-namespace defaults
+                    NOTE: Selector support (PipelineRuns/TaskRuns arrays) is IGNORED in global ConfigMap
+                  properties:
+                    enforcedConfigLevel:
+                      description: 'EnforcedConfigLevel allowed values: global, namespace (default: namespace)'
+                      type: string
+                    failedHistoryLimit:
+                      type: integer
+                    historyLimit:
+                      type: integer
+                    namespaces:
+                      additionalProperties:
+                        description: |-
+                          NamespaceSpec is used to hold the pruning config of a specific namespace and its resources
+                          Used in both global ConfigMap (tekton-pruner-default-spec) and namespace ConfigMap (tekton-pruner-namespace-spec)
+                          Selector support (PipelineRuns/TaskRuns arrays) ONLY works in namespace ConfigMaps
+                        properties:
+                          enforcedConfigLevel:
+                            description: 'EnforcedConfigLevel allowed values: global, namespace (default: namespace)'
+                            type: string
+                          failedHistoryLimit:
+                            type: integer
+                          historyLimit:
+                            type: integer
+                          pipelineRuns:
+                            items:
+                              description: |-
+                                ResourceSpec is used to hold the config of a specific resource
+                                Only used in namespace-level ConfigMaps (tekton-pruner-namespace-spec), NOT in global ConfigMaps
+                              properties:
+                                enforcedConfigLevel:
+                                  description: 'EnforcedConfigLevel allowed values: global, namespace (default: namespace)'
+                                  type: string
+                                failedHistoryLimit:
+                                  type: integer
+                                historyLimit:
+                                  type: integer
+                                name:
+                                  type: string
+                                selector:
+                                  items:
+                                    description: |-
+                                      SelectorSpec allows specifying selectors for matching resources like PipelineRun or TaskRun
+                                      Only applicable in namespace-level ConfigMaps, NOT in global ConfigMaps
+                                    properties:
+                                      matchAnnotations:
+                                        additionalProperties:
+                                          type: string
+                                        type: object
+                                      matchLabels:
+                                        additionalProperties:
+                                          type: string
+                                        description: Match by labels AND annotations. If both are specified, BOTH must match (AND logic)
+                                        type: object
+                                    type: object
+                                  type: array
+                                successfulHistoryLimit:
+                                  type: integer
+                                ttlSecondsAfterFinished:
+                                  type: integer
+                              type: object
+                            type: array
+                          successfulHistoryLimit:
+                            type: integer
+                          taskRuns:
+                            items:
+                              description: |-
+                                ResourceSpec is used to hold the config of a specific resource
+                                Only used in namespace-level ConfigMaps (tekton-pruner-namespace-spec), NOT in global ConfigMaps
+                              properties:
+                                enforcedConfigLevel:
+                                  description: 'EnforcedConfigLevel allowed values: global, namespace (default: namespace)'
+                                  type: string
+                                failedHistoryLimit:
+                                  type: integer
+                                historyLimit:
+                                  type: integer
+                                name:
+                                  type: string
+                                selector:
+                                  items:
+                                    description: |-
+                                      SelectorSpec allows specifying selectors for matching resources like PipelineRun or TaskRun
+                                      Only applicable in namespace-level ConfigMaps, NOT in global ConfigMaps
+                                    properties:
+                                      matchAnnotations:
+                                        additionalProperties:
+                                          type: string
+                                        type: object
+                                      matchLabels:
+                                        additionalProperties:
+                                          type: string
+                                        description: Match by labels AND annotations. If both are specified, BOTH must match (AND logic)
+                                        type: object
+                                    type: object
+                                  type: array
+                                successfulHistoryLimit:
+                                  type: integer
+                                ttlSecondsAfterFinished:
+                                  type: integer
+                              type: object
+                            type: array
+                          ttlSecondsAfterFinished:
+                            type: integer
+                        type: object
+                      type: object
+                    successfulHistoryLimit:
+                      type: integer
+                    ttlSecondsAfterFinished:
+                      type: integer
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
                 networkPolicy:
-                  description: NetworkPolicy configures NetworkPolicy creation for TektonResult workloads.
+                  description: |-
+                    NetworkPolicy configures NetworkPolicy creation for the controller
+                    and webhook workloads deployed by TektonPruner.
                   properties:
                     disabled:
                       description: |-
@@ -643,7 +691,7 @@ spec:
                       x-kubernetes-preserve-unknown-fields: true
                   type: object
                 options:
-                  description: Options holds additions fields and these fields will be updated on the manifests
+                  description: options holds additions fields and these fields will be updated on the manifests
                   properties:
                     configMaps:
                       x-kubernetes-preserve-unknown-fields: true
@@ -670,127 +718,15 @@ spec:
                         type: object
                       type: object
                   type: object
-                performance:
-                  description: |-
-                    PerformanceProperties defines the fields which are configurable
-                    to tune the performance of component controller
-                  properties:
-                    buckets:
-                      type: integer
-                    disable-ha:
-                      description: if it is true, disables the HA feature
-                      type: boolean
-                    kube-api-burst:
-                      type: integer
-                    kube-api-qps:
-                      description: |-
-                        queries per second (QPS) and burst to the master from rest API client
-                        actually the number multiplied by 2
-                        https://github.com/pierretasci/pipeline/blob/05d67e427c722a2a57e58328d7097e21429b7524/cmd/controller/main.go#L85-L87
-                        defaults: https://github.com/tektoncd/pipeline/blob/34618964300620dca44d10a595e4af84e9903a55/vendor/k8s.io/client-go/rest/config.go#L45-L46
-                      type: number
-                    replicas:
-                      type: integer
-                    statefulset-ordinals:
-                      description: if is true, enable StatefulsetOrdinals mode
-                      type: boolean
-                    threads-per-controller:
-                      description: The number of workers to use when processing the component controller's work queue
-                      type: integer
-                  required:
-                    - disable-ha
-                  type: object
-                prometheus_histogram:
-                  type: boolean
-                prometheus_port:
-                  type: integer
-                route_enabled:
-                  description: Route configuration for Results API service exposure
-                  type: boolean
-                route_host:
-                  type: string
-                route_path:
-                  type: string
-                route_tls_termination:
-                  type: string
-                secret_name:
-                  description: |-
-                    name of the secret used to get S3 credentials and
-                    pass it as environment variables to the "tekton-results-api" deployment under "api" container
-                  type: string
-                server_port:
-                  type: integer
-                storage_emulator_host:
-                  type: string
                 targetNamespace:
                   description: TargetNamespace is where resources will be installed
                   type: string
-                tls_hostname_override:
-                  type: string
-                watcher:
-                  description: Watcher holds configuration for the Tekton Results Watcher controller.
-                  properties:
-                    check_owner:
-                      description: |-
-                        When true, resources with owner references are not deleted after the grace
-                        period. When false, owner references are ignored for deletion.
-                      type: boolean
-                    completed_run_grace_period:
-                      description: |-
-                        Grace period before completed TaskRuns/PipelineRuns are deleted from the
-                        cluster after being stored in Results. 0 disables deletion. Negative
-                        values delete immediately after completion.
-                      type: string
-                    disable_crd_update:
-                      description: Disable updating Tekton CRD annotations during reconcile.
-                      type: boolean
-                    disable_storing_incomplete_runs:
-                      description: |-
-                        When true, only store Runs after they complete. When false, store Runs on
-                        every update throughout their lifecycle.
-                      type: boolean
-                    dynamic_reconcile_timeout:
-                      description: Timeout for the dynamic reconciler to process an event.
-                      type: string
-                    forward_buffer:
-                      description: Duration to wait for log forwarder to finish after TaskRun completion.
-                      type: string
-                    label_selector:
-                      description: Label selector for Runs eligible for deletion after the grace period.
-                      type: string
-                    logs_api:
-                      description: Enable sending TaskRun/PipelineRun logs to the Results API.
-                      type: boolean
-                    logs_timestamps:
-                      description: Collect logs with timestamps.
-                      type: boolean
-                    requeue_interval:
-                      description: How long the Watcher waits before reprocessing keys on certain events.
-                      type: string
-                    store_deadline:
-                      description: |-
-                        Maximum time to wait for a Run to be stored before clearing the finalizer
-                        during deletion.
-                      type: string
-                    store_event:
-                      description: Store Kubernetes events related to TaskRuns and PipelineRuns.
-                      type: boolean
-                    summary_annotations:
-                      description: Comma-separated annotation keys copied into the Result summary.
-                      type: string
-                    summary_labels:
-                      description: Comma-separated label keys copied into the Result summary.
-                      type: string
-                    update_log_timeout:
-                      description: Timeout for storing logs before aborting.
-                      type: string
-                  type: object
               required:
                 - disabled
-                - is_external_db
+                - global-config
               type: object
             status:
-              description: TektonResultStatus defines the observed state of TektonResult
+              description: TektonPrunerStatus defines the observed state of TektonPruner
               properties:
                 annotations:
                   additionalProperties:
@@ -842,7 +778,7 @@ spec:
                     was last processed by the controller.
                   type: integer
                 tektonInstallerSet:
-                  description: The current installer set name for TektonResult
+                  description: The current installer set name for TektonPruner
                   type: string
                 version:
                   description: The version of the installed release
