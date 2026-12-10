@@ -1,28 +1,30 @@
 ---
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: renovatejobtemplates.renovate-operator.mogenius.com
+  name: clusterrenovatejobtemplates.renovate-operator.mogenius.com
 spec:
   group: renovate-operator.mogenius.com
   names:
-    kind: RenovateJobTemplate
-    listKind: RenovateJobTemplateList
-    plural: renovatejobtemplates
+    kind: ClusterRenovateJobTemplate
+    listKind: ClusterRenovateJobTemplateList
+    plural: clusterrenovatejobtemplates
     shortNames:
-      - rjt
-    singular: renovatejobtemplate
-  scope: Namespaced
+      - crjt
+    singular: clusterrenovatejobtemplate
+  scope: Cluster
   versions:
     - name: v1alpha1
       schema:
         openAPIV3Schema:
           description: |-
-            RenovateJobTemplate holds shared RenovateJob configuration that RenovateJobs in
-            the same namespace inherit through spec.templateRef. Its spec has the same shape
-            as a RenovateJob's; any subset of fields may be set.
+            ClusterRenovateJobTemplate holds shared RenovateJob configuration that
+            RenovateJobs in any namespace inherit through spec.templateRef. Secret,
+            ConfigMap and token references it carries resolve in the consuming RenovateJob's
+            own namespace.
           properties:
             apiVersion:
               description: |-
@@ -962,13 +964,6 @@ spec:
                           x-kubernetes-list-type: atomic
                       type: object
                   type: object
-                allowedGroups:
-                  description: |-
-                    Deprecated: use Access.AdminGroups. Groups granted full access to this
-                    RenovateJob when authentication is enabled. Mutually exclusive with Access.
-                  items:
-                    type: string
-                  type: array
                 discoverTopics:
                   description: Topics to discover projects from, will be concatenated using , separator
                   items:
@@ -3181,6 +3176,12 @@ spec:
                   properties:
                     appIdSecretKey:
                       type: string
+                    hostRulesSecretName:
+                      description: |-
+                        Secret holding a Renovate additional config file with hostRules, mounted
+                        read-only and passed to Renovate as RENOVATE_ADDITIONAL_CONFIG_FILE. Set
+                        by a GitHubAppInstallationSet with hostRules enabled.
+                      type: string
                     installationIdSecretKey:
                       type: string
                     pemSecretKey:
@@ -3197,6 +3198,15 @@ spec:
                   description: |-
                     Renovate Docker image to use. Required, but may be inherited from templateRef,
                     so it can be left unset here.
+                  type: string
+                imagePullPolicy:
+                  description: |-
+                    Image pull policy for the renovate containers. Defaults to the Kubernetes default
+                    (Always for :latest or untagged images, IfNotPresent otherwise)
+                  enum:
+                    - Always
+                    - Never
+                    - IfNotPresent
                   type: string
                 imagePullSecrets:
                   description: Image pull secrets for the renovate pods
@@ -4366,13 +4376,50 @@ spec:
                       required:
                         - enabled
                       type: object
+                    triggerOnEvent:
+                      description: |-
+                        Platform events that trigger a Renovate run for the repository. When
+                        set, replaces the operator-wide WEBHOOK_TRIGGER_ON_EVENT setting as a
+                        whole; when unset, that setting applies (default: every pullRequest and
+                        issues event, no push event).
+                      properties:
+                        issues:
+                          items:
+                            description: |-
+                              IssueTriggerEvent is an issue (Dependency Dashboard) event that can trigger
+                              a Renovate run.
+                            enum:
+                              - edited
+                              - closed
+                            type: string
+                          type: array
+                        pullRequest:
+                          items:
+                            description: |-
+                              PullRequestTriggerEvent is a pull/merge request event that can trigger a
+                              Renovate run. Platforms that lack an event never send it.
+                            enum:
+                              - edited
+                              - merged
+                              - closed
+                              - reopened
+                            type: string
+                          type: array
+                        push:
+                          items:
+                            description: |-
+                              PushTriggerEvent is a push event that can trigger a Renovate run (GitHub,
+                              GitLab, Gitea, Forgejo; Bitbucket push payloads lack the default branch).
+                            enum:
+                              - defaultBranch
+                            type: string
+                          type: array
+                      type: object
                   required:
                     - enabled
                   type: object
               type: object
               x-kubernetes-validations:
-                - message: allowedGroups and access are mutually exclusive; migrate allowedGroups to access.adminGroups
-                  rule: '!(has(self.allowedGroups) && has(self.access))'
                 - message: githubAppReference requires provider.name github
                   rule: '!has(self.githubAppReference) || !has(self.provider) || self.provider.name.lowerAscii() == ''github'''
           type: object
