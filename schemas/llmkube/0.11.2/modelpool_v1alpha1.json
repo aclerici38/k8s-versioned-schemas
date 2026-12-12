@@ -25,8 +25,16 @@
       "additionalProperties": false,
       "description": "spec defines the desired state of ModelPool",
       "properties": {
+        "activeMember": {
+          "description": "ActiveMember names the member that should own the shared GPU slot while\nit is set. When it names a member of Members, the pool makes that member\nthe owner: every other member is drained to zero replicas, subject to the\nusual idle gate (a busy incumbent defers the swap), and the named member\nloads once the incumbent's Pods are gone. Activations of other members\nare reverted on the next pass, so requests held for them wait out\nSwapBudget and then fail with 503 + Retry-After. Reclaim policies do not\nmove the slot while ActiveMember is set. Clearing the field (empty string\nor removed) releases the force: normal selection resumes, the forced member\nkeeps the slot once it is resident, and a swap still in flight completes.\nAdmission keeps the name inside Members; if the named member's\nInferenceService is deleted the pool reports it missing and goes Degraded\nuntil the reference resolves or the force is cleared.\nIt outranks Default while it is set. Must name one of the members'\nInferenceServiceRef names.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "default": {
-          "description": "Default names the member to warm on a cold pool (before any request has\npicked an owner). When empty, the first request to arrive selects the\nowner. Must match one of the members' InferenceServiceRef names.",
+          "description": "Default names the member to warm on a cold pool (before any request has\npicked an owner). When empty, the first request to arrive selects the\nowner. Must match one of the members' InferenceServiceRef names. Must be\nempty when SwapPolicy is \"reclaim-down\", which releases the slot to zero\nrather than returning it to a default.",
           "type": [
             "string",
             "null"
@@ -39,6 +47,13 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "keepImagesPulled": {
+          "description": "KeepImagesPulled keeps every member's runtime container image pulled on\nthe nodes that member can run on, including while the member is held at\nzero replicas. A member that runs no Pod holds no reference to\nits image, so the kubelet's image garbage collection may remove it, and\nan image changed through spec.image or a new operator default is not\npulled until the next swap, where the pull counts toward swapBudget.\nWhen true, the operator runs one DaemonSet per member, owned by the\npool, whose Pods mount the member's image as a read-only image volume\nand run nothing else. It runs on the nodes that match the node\nselector, node affinity and tolerations of the member's Deployment and,\nwhen the member requests an extended resource such as nvidia.com/gpu,\nadvertise it in status.allocatable; it follows the member's image,\nthose constraints and the nodes as they change. A member that gets its\nGPU only through a DRA claim is placed by its copied constraints alone,\nso give it a node selector. Metal and multiNode members are not\ncovered. It costs node disk, not GPU. Requires\nKubernetes \u003e= 1.36 (ImageVolume GA) and a node runtime that serves image\nvolumes. Defaults to false.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -70,6 +85,7 @@
             ],
             "type": "object"
           },
+          "maxItems": 32,
           "minItems": 1,
           "type": "array",
           "x-kubernetes-list-type": "atomic"
@@ -86,7 +102,7 @@
         },
         "reclaimAfter": {
           "default": "300s",
-          "description": "ReclaimAfter is how long the resident non-default member must be\ncontinuously idle before the slot is reclaimed for spec.default. Only\nconsulted when SwapPolicy is \"reclaim\" and Default is set. It MUST be set\ncomfortably longer than the on-demand member's typical inter-request gap:\na value shorter than that gap trades cross-model request coalescing for\nload-side thrash, reclaiming the default only to swap it straight back\nout on the next on-demand request. Defaults to 300s.",
+          "description": "ReclaimAfter is how long the resident non-default member must be\ncontinuously idle before the slot is reclaimed for spec.default. Only\nconsulted when SwapPolicy is \"reclaim\" and Default is set, or when\nSwapPolicy is \"reclaim-down\", where it is how long the resident member must\nbe idle before the slot is released to zero. It MUST be set\ncomfortably longer than the on-demand member's typical inter-request gap:\na value shorter than that gap trades cross-model request coalescing for\nload-side thrash, reclaiming the default only to swap it straight back\nout on the next on-demand request. Defaults to 300s.",
           "type": [
             "string",
             "null"
@@ -100,12 +116,26 @@
             "null"
           ]
         },
+        "swapDelay": {
+          "description": "SwapDelay is how long a request for a member that is not resident must\nwait before it may start a swap. When the delay is up, the swap starts\nonly if that request, or another request for the same member that\narrived while it waited, is still waiting; a client that gave up sooner\n(a health check or model probe with a short timeout, say) never unloads\nthe resident member. It applies only when a member is resident and idle:\na cold pool swaps at once, requests for the resident member are served\nas before, and a router rule with poolActivation IfIdle still skips a\nbusy resident at once. The delay counts toward SwapBudget, so it must be\nshorter than it. Defaults to 0s (no delay).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "swapDelay must not be negative",
+              "rule": "duration(self) \u003e= duration('0s')"
+            }
+          ]
+        },
         "swapPolicy": {
           "default": "sticky",
-          "description": "SwapPolicy selects how the slot owner is chosen when demand crosses model\nboundaries. \"sticky\" (default) keeps the incumbent until a different\nmember is requested. \"reclaim\" additionally returns the slot to\nspec.default after the resident non-default member has been idle for\nspec.reclaimAfter.",
+          "description": "SwapPolicy selects how the slot owner is chosen when demand crosses model\nboundaries. \"sticky\" (default) keeps the incumbent until a different\nmember is requested. \"reclaim\" additionally returns the slot to\nspec.default after the resident non-default member has been idle for\nspec.reclaimAfter. \"reclaim-down\" instead releases the slot (every member\nat zero replicas) after the resident member has been idle for\nspec.reclaimAfter; it requires spec.default to be empty.",
           "enum": [
             "sticky",
-            "reclaim"
+            "reclaim",
+            "reclaim-down"
           ],
           "type": [
             "string",
@@ -116,7 +146,21 @@
       "required": [
         "members"
       ],
-      "type": "object"
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "swapPolicy reclaim-down releases the slot to zero and cannot be combined with default, which would warm it straight back up; use swapPolicy reclaim to return the slot to default instead",
+          "rule": "!(has(self.swapPolicy) \u0026\u0026 self.swapPolicy == 'reclaim-down' \u0026\u0026 has(self.default) \u0026\u0026 size(self.default) \u003e 0)"
+        },
+        {
+          "message": "swapDelay must be shorter than swapBudget: the delay counts toward the budget, so a request held for it could never start a swap",
+          "rule": "!has(self.swapDelay) || duration(self.swapDelay) \u003c (has(self.swapBudget) ? duration(self.swapBudget) : duration('300s'))"
+        },
+        {
+          "message": "activeMember must name one of the pool's members; set it to an empty string or remove it to release the forced member",
+          "rule": "!has(self.activeMember) || size(self.activeMember) == 0 || self.members.exists(m, m.inferenceServiceRef.name == self.activeMember)"
+        }
+      ]
     },
     "status": {
       "additionalProperties": false,
@@ -292,7 +336,7 @@
           ]
         },
         "residentIdleSince": {
-          "description": "ResidentIdleSince is when the resident non-default member was first\nobserved idle under the \"reclaim\" swap policy. It is cleared when the\nmember serves a request again or when spec.default becomes resident, and\nis used to time the reclaim of the slot back to spec.default.",
+          "description": "ResidentIdleSince is when the resident non-default member was first\nobserved idle under the \"reclaim\" or \"reclaim-down\" swap policy. It is\ncleared when the member serves a request again, when spec.default becomes\nresident, or when the slot is released, and is used to time the reclaim of\nthe slot back to spec.default (or its release to zero).",
           "format": "date-time",
           "type": [
             "string",
