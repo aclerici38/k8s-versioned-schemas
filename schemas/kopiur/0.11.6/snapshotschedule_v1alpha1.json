@@ -122,6 +122,39 @@
             "null"
           ]
         },
+        "readiness": {
+          "additionalProperties": false,
+          "description": "Whether this schedule's `Ready` condition also reflects how its runs\nturn out. Absent means `mode: Reconciled` (runs are reported on the\n`LastRunSucceeded` condition but never make the schedule un-Ready). Set\n`mode: RunOutcome` when a GitOps health check should gate on the\nscheduled backups actually succeeding.",
+          "nullable": true,
+          "properties": {
+            "failureThreshold": {
+              "default": 1,
+              "description": "How many consecutive failed runs it takes before `Ready` goes `False`\nunder `mode: RunOutcome` (a schedule counts slots; `Maintenance` counts\nquick and full runs separately). Default `1`: the first failure gates.\nRaise it to tolerate a flaky run or two before alerting. Ignored under\n`mode: Reconciled`; `LastRunSucceeded` always reports the latest run\nregardless of this value. Must be at least `1`.",
+              "format": "uint32",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mode": {
+              "default": "Reconciled",
+              "description": "Whether run outcomes are folded into `Ready`. Default `Reconciled`\n(they are not; the `LastRunSucceeded` condition still reports them).\nSet `RunOutcome` to make GitOps health checks gate on runs succeeding.",
+              "enum": [
+                "Reconciled",
+                "RunOutcome"
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "schedule": {
           "additionalProperties": false,
           "description": "Cron, jitter, timezone, and concurrency for the firing cadence.",
@@ -262,6 +295,63 @@
           "nullable": true,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "lastCompletedRun": {
+          "additionalProperties": false,
+          "description": "The newest firing whose `Snapshot`s have all finished, and how it turned\nout. A firing still in flight never replaces it. Absent until a firing\ncompletes.",
+          "nullable": true,
+          "properties": {
+            "at": {
+              "description": "The RFC3339 slot instant this firing was scheduled for (the same value\n`lastSchedule.at` records).",
+              "type": "string"
+            },
+            "completedAt": {
+              "description": "RFC3339 instant the last of the firing's `Snapshot`s finished.",
+              "type": "string"
+            },
+            "failed": {
+              "description": "How many of the firing's `Snapshot`s failed.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failedSnapshots": {
+              "description": "Names of the failed `Snapshot`s, at most 10 (see `failed` for the\ntotal).",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "succeeded": {
+              "description": "How many of the firing's `Snapshot`s succeeded.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verdict": {
+              "description": "`Succeeded` when every `Snapshot` of the firing succeeded (a no-change\nrun counts as success), otherwise `Failed`.",
+              "enum": [
+                "Succeeded",
+                "Failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "completedAt",
+            "failed",
+            "succeeded",
+            "verdict"
+          ],
+          "type": [
+            "object",
             "null"
           ]
         },
