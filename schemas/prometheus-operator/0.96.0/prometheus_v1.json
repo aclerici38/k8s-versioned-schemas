@@ -1687,6 +1687,14 @@
                         ],
                         "x-kubernetes-map-type": "atomic"
                       },
+                      "serviceName": {
+                        "description": "serviceName defines the name of the AWS service to sign requests for.\nIf not specified, the default value is `aps` for Amazon Managed Service\nfor Prometheus (AMP) or `s3` for S3-compatible remote write.\nIt requires Prometheus \u003e= v3.5.0 or Thanos \u003e= v0.40.0.\nIt is currently not supported by Alertmanager.",
+                        "minLength": 1,
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "useFIPSSTSEndpoint": {
                         "description": "useFIPSSTSEndpoint defines the FIPS mode for the AWS STS endpoint.\nIt requires Prometheus \u003e= v2.54.0.",
                         "type": [
@@ -4764,6 +4772,13 @@
           "description": "externalUrl defines the external URL under which the Prometheus service is externally\navailable. This is necessary to generate correct URLs (for instance if\nPrometheus is accessible behind an Ingress resource).",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "extraScrapeMetrics": {
+          "description": "extraScrapeMetrics defines whether to store additional time series for each scrape:\n`scrape_timeout_seconds`, `scrape_sample_limit` and `scrape_body_size_bytes`.\nThese metrics help monitor how close targets are to their configured limits.\n\nIt requires Prometheus \u003e= v2.32.0.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -8457,7 +8472,7 @@
             "properties": {
               "authorization": {
                 "additionalProperties": false,
-                "description": "authorization section for the URL.\n\nIt requires Prometheus \u003e= v2.26.0 or Thanos \u003e= v0.24.0.\n\nCannot be set at the same time as `sigv4`, `basicAuth`, `oauth2`, or `azureAd`.",
+                "description": "authorization section for the URL.\n\nIt requires Prometheus \u003e= v2.26.0 or Thanos \u003e= v0.24.0.\n\nCannot be set at the same time as `sigv4`, `basicAuth`, `oauth2`, `azureAd`, or `googleIAM`.",
                 "properties": {
                   "credentials": {
                     "additionalProperties": false,
@@ -8514,7 +8529,7 @@
               },
               "azureAd": {
                 "additionalProperties": false,
-                "description": "azureAd for the URL.\n\nIt requires Prometheus \u003e= v2.45.0 or Thanos \u003e= v0.31.0.\n\nCannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, or `sigv4`.",
+                "description": "azureAd for the URL.\n\nIt requires Prometheus \u003e= v2.45.0 or Thanos \u003e= v0.31.0.\n\nCannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, `sigv4`, or `googleIAM`.",
                 "properties": {
                   "cloud": {
                     "description": "cloud defines the Azure Cloud. Options are 'AzurePublic', 'AzureChina', or 'AzureGovernment'.",
@@ -8660,7 +8675,7 @@
               },
               "basicAuth": {
                 "additionalProperties": false,
-                "description": "basicAuth configuration for the URL.\n\nCannot be set at the same time as `sigv4`, `authorization`, `oauth2`, or `azureAd`.",
+                "description": "basicAuth configuration for the URL.\n\nCannot be set at the same time as `sigv4`, `authorization`, `oauth2`, `azureAd`, or `googleIAM`.",
                 "properties": {
                   "password": {
                     "additionalProperties": false,
@@ -8762,6 +8777,49 @@
                   "null"
                 ]
               },
+              "googleIAM": {
+                "additionalProperties": false,
+                "description": "googleIAM defines Google Cloud IAM authentication for the URL.\n\nIt requires Prometheus \u003e= v2.55.0 or Thanos \u003e= v0.37.0.\n\nCannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, `sigv4`, or `azureAd`.",
+                "properties": {
+                  "credentials": {
+                    "additionalProperties": false,
+                    "description": "credentials defines a key of a Secret in the namespace that contains the\nGoogle Cloud service account credentials JSON with monitoring write\npermissions.\n\nIf omitted, Prometheus uses Application Default Credentials (for example,\nWorkload Identity Federation or the GOOGLE_APPLICATION_CREDENTIALS\nenvironment variable).",
+                    "properties": {
+                      "key": {
+                        "description": "The key of the secret to select from.  Must be a valid secret key.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "default": "",
+                        "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "optional": {
+                        "description": "Specify whether the Secret or its key must be defined",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "x-kubernetes-map-type": "atomic"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "headers": {
                 "additionalProperties": {
                   "type": "string"
@@ -8817,6 +8875,18 @@
                   "null"
                 ]
               },
+              "mode": {
+                "description": "mode defines the optional Remote Write 2.0 mode to use when writing to the endpoint.\n\n`None` corresponds to `none` (default baseline Remote Write 2.0 behavior).\n`Stateless` corresponds to `stateless` and requires enabling `metadata-wal-records`\nor `type-and-unit-labels` via `spec.enableFeatures`.\n`StatelessST` corresponds to `stateless-st` and additionally requires enabling\n`st-storage` via `spec.enableFeatures`.\n\nSetting `Stateless` or `StatelessST` requires `messageVersion` to be `V2.0`\nand cannot be combined with `sendNativeHistograms: false`.\n\nSee https://prometheus.io/docs/specs/prw/remote_write_spec_2_0/#modes for details.\n\nIt requires Prometheus \u003e= v3.17.0. Currently not supported by Thanos.",
+                "enum": [
+                  "None",
+                  "Stateless",
+                  "StatelessST"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "name": {
                 "description": "name of the remote write queue, it must be unique if specified. The\nname is used in metrics and logging in order to differentiate queues.\n\nIt requires Prometheus \u003e= v2.15.0 or Thanos \u003e= 0.24.0.",
                 "type": [
@@ -8833,7 +8903,7 @@
               },
               "oauth2": {
                 "additionalProperties": false,
-                "description": "oauth2 configuration for the URL.\n\nIt requires Prometheus \u003e= v2.27.0 or Thanos \u003e= v0.24.0.\n\nCannot be set at the same time as `sigv4`, `authorization`, `basicAuth`, or `azureAd`.",
+                "description": "oauth2 configuration for the URL.\n\nIt requires Prometheus \u003e= v2.27.0 or Thanos \u003e= v0.24.0.\n\nCannot be set at the same time as `sigv4`, `authorization`, `basicAuth`, `azureAd`, or `googleIAM`.",
                 "properties": {
                   "clientId": {
                     "additionalProperties": false,
@@ -9342,13 +9412,14 @@
                   },
                   "capacity": {
                     "description": "capacity defines the number of samples to buffer per shard before we start\ndropping them.",
+                    "minimum": 0,
                     "type": [
                       "integer",
                       "null"
                     ]
                   },
                   "maxBackoff": {
-                    "description": "maxBackoff defines the maximum retry delay.",
+                    "description": "maxBackoff defines the maximum retry delay.\n\nIf unset, the operator assumes 5s.",
                     "pattern": "^(0|(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?)$",
                     "type": [
                       "string",
@@ -9364,20 +9435,22 @@
                   },
                   "maxSamplesPerSend": {
                     "description": "maxSamplesPerSend defines the maximum number of samples per send.",
+                    "minimum": 0,
                     "type": [
                       "integer",
                       "null"
                     ]
                   },
                   "maxShards": {
-                    "description": "maxShards defines the maximum number of shards, i.e. amount of concurrency.",
+                    "description": "maxShards defines the maximum number of shards, i.e. amount of concurrency.\n\nIf unset or zero, the operator assumes 50.",
+                    "minimum": 0,
                     "type": [
                       "integer",
                       "null"
                     ]
                   },
                   "minBackoff": {
-                    "description": "minBackoff defines the initial retry delay. Gets doubled for every retry.",
+                    "description": "minBackoff defines the initial retry delay. Gets doubled for every retry.\n\nIf unset, the operator assumes 30ms.",
                     "pattern": "^(0|(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?)$",
                     "type": [
                       "string",
@@ -9385,7 +9458,8 @@
                     ]
                   },
                   "minShards": {
-                    "description": "minShards defines the minimum number of shards, i.e. amount of concurrency.",
+                    "description": "minShards defines the minimum number of shards, i.e. amount of concurrency.\n\nIf unset or zero, the operator assumes 1.",
+                    "minimum": 0,
                     "type": [
                       "integer",
                       "null"
@@ -9405,11 +9479,30 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "shardByLabels": {
+                    "description": "shardByLabels defines an optional list of label names used to assign\nseries to shards instead of hashing by internal series reference ID.\nSeries sharing the same values for these labels are grouped together,\nimproving batch locality and Remote Write 2.0 symbol-table deduplication.\n\nIt requires Prometheus \u003e= v3.17.0. Currently not supported by Thanos.",
+                    "items": {
+                      "description": "LabelName is a valid Prometheus label name.\nFor Prometheus 3.x, a label name is valid if it contains UTF-8 characters.\nFor Prometheus 2.x, a label name is only valid if it contains ASCII characters, letters, numbers, as well as underscores.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "x-kubernetes-list-type": "set"
                   }
                 },
                 "type": [
                   "object",
                   "null"
+                ],
+                "x-kubernetes-validations": [
+                  {
+                    "message": "minShards must be less than or equal to maxShards (50 if unset or zero)",
+                    "rule": "has(self.minShards) ? self.minShards \u003c= (has(self.maxShards) \u0026\u0026 self.maxShards != 0 ? self.maxShards : 50) : true"
+                  }
                 ]
               },
               "remoteTimeout": {
@@ -9443,7 +9536,7 @@
               },
               "sigv4": {
                 "additionalProperties": false,
-                "description": "sigv4 defines the AWS's Signature Verification 4 for the URL.\n\nIt requires Prometheus \u003e= v2.26.0 or Thanos \u003e= v0.24.0.\n\nCannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, or `azureAd`.",
+                "description": "sigv4 defines the AWS's Signature Verification 4 for the URL.\n\nIt requires Prometheus \u003e= v2.26.0 or Thanos \u003e= v0.24.0.\n\nCannot be set at the same time as `authorization`, `basicAuth`, `oauth2`, `azureAd`, or `googleIAM`.",
                 "properties": {
                   "accessKey": {
                     "additionalProperties": false,
@@ -9539,6 +9632,14 @@
                       "null"
                     ],
                     "x-kubernetes-map-type": "atomic"
+                  },
+                  "serviceName": {
+                    "description": "serviceName defines the name of the AWS service to sign requests for.\nIf not specified, the default value is `aps` for Amazon Managed Service\nfor Prometheus (AMP) or `s3` for S3-compatible remote write.\nIt requires Prometheus \u003e= v3.5.0 or Thanos \u003e= v0.40.0.\nIt is currently not supported by Alertmanager.",
+                    "minLength": 1,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "useFIPSSTSEndpoint": {
                     "description": "useFIPSSTSEndpoint defines the FIPS mode for the AWS STS endpoint.\nIt requires Prometheus \u003e= v2.54.0.",
@@ -9918,7 +10019,17 @@
             "required": [
               "url"
             ],
-            "type": "object"
+            "type": "object",
+            "x-kubernetes-validations": [
+              {
+                "message": "mode 'Stateless' or 'StatelessST' requires messageVersion to be 'V2.0'",
+                "rule": "!has(self.mode) || self.mode == 'None' || (has(self.messageVersion) \u0026\u0026 self.messageVersion == 'V2.0')"
+              },
+              {
+                "message": "sendNativeHistograms cannot be false when mode is 'Stateless' or 'StatelessST'",
+                "rule": "!has(self.mode) || self.mode == 'None' || !has(self.sendNativeHistograms) || self.sendNativeHistograms"
+              }
+            ]
           },
           "type": [
             "array",
@@ -10072,6 +10183,15 @@
           "description": "routePrefix defines the route prefix Prometheus registers HTTP handlers for.\n\nThis is useful when using `spec.externalURL`, and a proxy is rewriting\nHTTP routes of a request, and the actual ExternalURL is still true, but\nthe server serves requests under a different route prefix. For example\nfor use with `kubectl proxy`.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "ruleConfigMapsMinimumCount": {
+          "description": "ruleConfigMapsMinimumCount defines the minimum number of rule ConfigMap volumes\nmounted in each Prometheus Pod. Unused volumes reference ConfigMaps that do\nnot exist and are mounted with optional: true.\nReserving volumes avoids a Pod rollout when the number of generated rule\nConfigMaps changes within this minimum. ConfigMaps that are no longer needed\nare still deleted.\nAll generated rule ConfigMaps are mounted even if their count exceeds this\nvalue. Changing the number of mounted volumes triggers a Pod rollout.\nDefaults to 3. Set to 0 to mount only the generated rule ConfigMaps.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -12237,6 +12357,7 @@
                               },
                               "reason": {
                                 "description": "reason is a brief CamelCase machine-parseable reason.\nTogether with status it forms the unique identity of a condition entry.\nMaximum permitted length of a reason is 256 bytes.",
+                                "minLength": 1,
                                 "type": "string"
                               },
                               "status": {
@@ -12246,6 +12367,7 @@
                                   "Degraded",
                                   "Inaccessible"
                                 ],
+                                "minLength": 1,
                                 "type": "string"
                               }
                             },
@@ -12255,6 +12377,7 @@
                             ],
                             "type": "object"
                           },
+                          "maxItems": 16,
                           "type": [
                             "array",
                             "null"
@@ -16158,6 +16281,13 @@
                 },
                 "clientAuthType": {
                   "description": "clientAuthType defines the server policy for client TLS authentication.\n\nFor more detail on clientAuth options:\nhttps://golang.org/pkg/crypto/tls/#ClientAuthType",
+                  "enum": [
+                    "NoClientCert",
+                    "RequestClientCert",
+                    "RequireAnyClientCert",
+                    "VerifyClientCertIfGiven",
+                    "RequireAndVerifyClientCert"
+                  ],
                   "type": [
                     "string",
                     "null"
@@ -16335,6 +16465,14 @@
         {
           "message": "shards must be greater than or equal to the number of topology values when sharding strategy mode is Topology",
           "rule": "!has(self.shardingStrategy) || !has(self.shardingStrategy.mode) || self.shardingStrategy.mode != 'Topology' || !has(self.shardingStrategy.topology) || !has(self.shardingStrategy.topology.values) || self.shardingStrategy.topology.values.size() == 0 || (has(self.shards) ? self.shards : 1) \u003e= self.shardingStrategy.topology.values.size()"
+        },
+        {
+          "message": "remoteWrite mode 'Stateless' or 'StatelessST' requires enabling 'metadata-wal-records' or 'type-and-unit-labels' in enableFeatures",
+          "rule": "!has(self.remoteWrite) || !self.remoteWrite.exists(rw, has(rw.mode) \u0026\u0026 (rw.mode == 'Stateless' || rw.mode == 'StatelessST')) || (has(self.enableFeatures) \u0026\u0026 ('metadata-wal-records' in self.enableFeatures || 'type-and-unit-labels' in self.enableFeatures))"
+        },
+        {
+          "message": "remoteWrite mode 'StatelessST' requires enabling 'st-storage' in enableFeatures",
+          "rule": "!has(self.remoteWrite) || !self.remoteWrite.exists(rw, has(rw.mode) \u0026\u0026 rw.mode == 'StatelessST') || (has(self.enableFeatures) \u0026\u0026 'st-storage' in self.enableFeatures)"
         }
       ]
     },
