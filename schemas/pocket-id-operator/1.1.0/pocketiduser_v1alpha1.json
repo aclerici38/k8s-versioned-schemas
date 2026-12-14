@@ -49,6 +49,7 @@
               },
               "expiresAt": {
                 "description": "ExpiresAt is the expiration time in RFC3339 format (e.g., \"2030-01-01T00:00:00Z\").\nDefaults to 1 year in the future.",
+                "format": "date-time",
                 "type": [
                   "string",
                   "null"
@@ -60,49 +61,36 @@
                 "minLength": 3,
                 "type": "string"
               },
-              "secretRef": {
-                "additionalProperties": false,
-                "description": "SecretRef references an existing Secret containing the API key token. If set, the operator will use this secret instead of creating a new one.",
-                "properties": {
-                  "key": {
-                    "description": "The key of the secret to select from.  Must be a valid secret key.",
-                    "type": "string"
-                  },
-                  "name": {
-                    "default": "",
-                    "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "optional": {
-                    "description": "Specify whether the Secret or its key must be defined",
-                    "type": [
-                      "boolean",
-                      "null"
-                    ]
-                  }
+              "scopes": {
+                "description": "Scopes granted to the API key, e.g. \"account:read\". Must be scopes the user holds.",
+                "items": {
+                  "type": "string",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "admin-access:write requires a passkey; create this key in the Pocket ID UI",
+                      "rule": "self != 'admin-access:write'"
+                    }
+                  ]
                 },
-                "required": [
-                  "key"
-                ],
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "x-kubernetes-map-type": "atomic"
+                "minItems": 1,
+                "type": "array",
+                "x-kubernetes-list-type": "set"
               }
             },
             "required": [
-              "name"
+              "name",
+              "scopes"
             ],
             "type": "object"
           },
           "type": [
             "array",
             "null"
-          ]
+          ],
+          "x-kubernetes-list-map-keys": [
+            "name"
+          ],
+          "x-kubernetes-list-type": "map"
         },
         "customClaims": {
           "description": "CustomClaims are additional claims to attach to this user. User claims take precedence over claims inherited from the user's groups.",
@@ -128,7 +116,11 @@
           "type": [
             "array",
             "null"
-          ]
+          ],
+          "x-kubernetes-list-map-keys": [
+            "key"
+          ],
+          "x-kubernetes-list-type": "map"
         },
         "disabled": {
           "default": false,
@@ -186,11 +178,17 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "set at most one of value or valueFrom",
+              "rule": "!(has(self.value) \u0026\u0026 has(self.valueFrom))"
+            }
           ]
         },
         "email": {
           "additionalProperties": false,
-          "description": "Email of the user. Defaults to \"\u003cusername\u003e@placeholder.local\". Can be a plain value or reference a secret.",
+          "description": "Email of the user. Can be a plain value or reference a secret.\nLeave it unset only if the instance sets userManagement.requireUserEmail to false.",
           "properties": {
             "value": {
               "description": "Plain text value.",
@@ -236,6 +234,12 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "set at most one of value or valueFrom",
+              "rule": "!(has(self.value) \u0026\u0026 has(self.valueFrom))"
+            }
           ]
         },
         "firstName": {
@@ -286,6 +290,12 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "set at most one of value or valueFrom",
+              "rule": "!(has(self.value) \u0026\u0026 has(self.valueFrom))"
+            }
           ]
         },
         "instanceSelector": {
@@ -395,6 +405,12 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "set at most one of value or valueFrom",
+              "rule": "!(has(self.value) \u0026\u0026 has(self.valueFrom))"
+            }
           ]
         },
         "locale": {
@@ -479,6 +495,12 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "set at most one of value or valueFrom",
+              "rule": "!(has(self.value) \u0026\u0026 has(self.valueFrom))"
+            }
           ]
         }
       },
@@ -535,15 +557,8 @@
                 "description": "Name of the API key (matches spec).",
                 "type": "string"
               },
-              "secretKey": {
-                "description": "SecretKey within the secret containing the token.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
               "secretName": {
-                "description": "SecretName where the API key token is stored.",
+                "description": "SecretName of the Secret storing the API key token under the key \"token\".",
                 "type": [
                   "string",
                   "null"

@@ -16,7 +16,17 @@ spec:
     singular: pocketiduser
   scope: Namespaced
   versions:
-    - name: v1alpha1
+    - additionalPrinterColumns:
+        - jsonPath: .status.conditions[?(@.type=="Ready")].status
+          name: Ready
+          type: string
+        - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+          name: Reason
+          type: string
+        - jsonPath: .metadata.creationTimestamp
+          name: Age
+          type: date
+      name: v1alpha1
       schema:
         openAPIV3Schema:
           description: PocketIDUser is the Schema for the pocketidusers API.
@@ -58,38 +68,31 @@ spec:
                         description: |-
                           ExpiresAt is the expiration time in RFC3339 format (e.g., "2030-01-01T00:00:00Z").
                           Defaults to 1 year in the future.
+                        format: date-time
                         type: string
                       name:
                         description: Name of the API key (3-50 characters).
                         maxLength: 50
                         minLength: 3
                         type: string
-                      secretRef:
-                        description: SecretRef references an existing Secret containing the API key token. If set, the operator will use this secret instead of creating a new one.
-                        properties:
-                          key:
-                            description: The key of the secret to select from.  Must be a valid secret key.
-                            type: string
-                          name:
-                            default: ""
-                            description: |-
-                              Name of the referent.
-                              This field is effectively required, but due to backwards compatibility is
-                              allowed to be empty. Instances of this type with an empty value here are
-                              almost certainly wrong.
-                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                            type: string
-                          optional:
-                            description: Specify whether the Secret or its key must be defined
-                            type: boolean
-                        required:
-                          - key
-                        type: object
-                        x-kubernetes-map-type: atomic
+                      scopes:
+                        description: Scopes granted to the API key, e.g. "account:read". Must be scopes the user holds.
+                        items:
+                          type: string
+                          x-kubernetes-validations:
+                            - message: admin-access:write requires a passkey; create this key in the Pocket ID UI
+                              rule: self != 'admin-access:write'
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
                     required:
                       - name
+                      - scopes
                     type: object
                   type: array
+                  x-kubernetes-list-map-keys:
+                    - name
+                  x-kubernetes-list-type: map
                 customClaims:
                   description: CustomClaims are additional claims to attach to this user. User claims take precedence over claims inherited from the user's groups.
                   items:
@@ -106,6 +109,9 @@ spec:
                       - value
                     type: object
                   type: array
+                  x-kubernetes-list-map-keys:
+                    - key
+                  x-kubernetes-list-type: map
                 disabled:
                   default: false
                   description: Disabled indicates whether the user account is disabled.
@@ -139,8 +145,13 @@ spec:
                       type: object
                       x-kubernetes-map-type: atomic
                   type: object
+                  x-kubernetes-validations:
+                    - message: set at most one of value or valueFrom
+                      rule: '!(has(self.value) && has(self.valueFrom))'
                 email:
-                  description: Email of the user. Defaults to "<username>@placeholder.local". Can be a plain value or reference a secret.
+                  description: |-
+                    Email of the user. Can be a plain value or reference a secret.
+                    Leave it unset only if the instance sets userManagement.requireUserEmail to false.
                   properties:
                     value:
                       description: Plain text value.
@@ -168,6 +179,9 @@ spec:
                       type: object
                       x-kubernetes-map-type: atomic
                   type: object
+                  x-kubernetes-validations:
+                    - message: set at most one of value or valueFrom
+                      rule: '!(has(self.value) && has(self.valueFrom))'
                 firstName:
                   description: First name of the user. Defaults to the username. Can be a plain value or reference a secret.
                   properties:
@@ -197,6 +211,9 @@ spec:
                       type: object
                       x-kubernetes-map-type: atomic
                   type: object
+                  x-kubernetes-validations:
+                    - message: set at most one of value or valueFrom
+                      rule: '!(has(self.value) && has(self.valueFrom))'
                 instanceSelector:
                   description: |-
                     InstanceSelector selects the PocketIDInstance to reconcile against.
@@ -272,6 +289,9 @@ spec:
                       type: object
                       x-kubernetes-map-type: atomic
                   type: object
+                  x-kubernetes-validations:
+                    - message: set at most one of value or valueFrom
+                      rule: '!(has(self.value) && has(self.valueFrom))'
                 locale:
                   description: Locale is the user's preferred locale (e.g., "en", "de", "fr").
                   type: string
@@ -326,6 +346,9 @@ spec:
                       type: object
                       x-kubernetes-map-type: atomic
                   type: object
+                  x-kubernetes-validations:
+                    - message: set at most one of value or valueFrom
+                      rule: '!(has(self.value) && has(self.valueFrom))'
               type: object
               x-kubernetes-validations:
                 - message: userID is immutable
@@ -353,11 +376,8 @@ spec:
                       name:
                         description: Name of the API key (matches spec).
                         type: string
-                      secretKey:
-                        description: SecretKey within the secret containing the token.
-                        type: string
                       secretName:
-                        description: SecretName where the API key token is stored.
+                        description: SecretName of the Secret storing the API key token under the key "token".
                         type: string
                     required:
                       - name

@@ -97,10 +97,10 @@
           ]
         },
         "apiAccess": {
-          "description": "APIAccess grants this client permission to request scoped access on the referenced PocketIDAPIs.",
+          "description": "APIAccess grants this client permission to request scoped access on the referenced PocketIDAPIs or the built-in Pocket ID API. The operator owns all of the client's grants: access granted outside the operator is revoked.",
           "items": {
             "additionalProperties": false,
-            "description": "OIDCClientAPIAccess grants a client scoped permissions on a referenced PocketIDAPI.\nPermissions are referenced by their key and the operator resolves them to Pocket-ID permission IDs via the PocketIDAPI status.\nThe access flags grant a flow that selects no permissions, so setting one to false alongside a permission list is rejected rather than silently ignoring the list.",
+            "description": "OIDCClientAPIAccess grants a client scoped permissions on a referenced PocketIDAPI, or on the built-in Pocket ID API.\nPermissions are referenced by their key and the operator resolves them to Pocket-ID permission IDs.\nThe access flags grant a flow that selects no permissions, so setting one to false alongside a permission list is rejected rather than silently ignoring the list.",
             "properties": {
               "apiRef": {
                 "additionalProperties": false,
@@ -121,7 +121,17 @@
                 "required": [
                   "name"
                 ],
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "builtIn": {
+                "description": "BuiltIn grants access to the built-in Pocket ID API, whose resource is \u003cappUrl\u003e/api and whose permissions are Pocket ID's own scopes, e.g. \"users:read\".",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "clientAccess": {
                 "description": "ClientAccess grants the client-credentials flow even with no permissions selected.\nDefaults to true when clientPermissions is non-empty, and requires a confidential client.",
@@ -158,11 +168,12 @@
                 ]
               }
             },
-            "required": [
-              "apiRef"
-            ],
             "type": "object",
             "x-kubernetes-validations": [
+              {
+                "message": "exactly one of apiRef and builtIn must be set",
+                "rule": "has(self.apiRef) != (has(self.builtIn) \u0026\u0026 self.builtIn)"
+              },
               {
                 "message": "delegatedAccess: false conflicts with delegatedPermissions; drop the permissions to revoke the flow, or remove the flag to grant them",
                 "rule": "!has(self.delegatedAccess) || self.delegatedAccess || !has(self.delegatedPermissions) || size(self.delegatedPermissions) == 0"
@@ -173,6 +184,7 @@
               }
             ]
           },
+          "maxItems": 100,
           "type": [
             "array",
             "null"
@@ -186,13 +198,69 @@
           ]
         },
         "callbackUrls": {
-          "description": "Callback URLs for the client.",
+          "description": "Callback URLs for the client. Pocket-ID only redirects to registered URLs; unset clears any set outside the operator.",
           "items": {
             "type": "string"
           },
           "type": [
             "array",
             "null"
+          ]
+        },
+        "claimMappingPolicyRef": {
+          "additionalProperties": false,
+          "description": "ClaimMappingPolicyRef selects the claim mapping policy that releases this client's claims, either a PocketIDClaimMappingPolicy CR or an existing Pocket-ID policy by name or ID. When unset, the client uses the instance's default policy.",
+          "properties": {
+            "name": {
+              "description": "Name is the name of the PocketIDClaimMappingPolicy CR.",
+              "maxLength": 253,
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "namespace": {
+              "description": "Namespace is the namespace of the PocketIDClaimMappingPolicy CR.\nDefaults to the referencing resource's namespace.",
+              "maxLength": 63,
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "policyID": {
+              "description": "PolicyID is the Pocket-ID ID of an existing claim mapping policy, for policies not managed by a PocketIDClaimMappingPolicy in this cluster.",
+              "maxLength": 64,
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "policyName": {
+              "description": "PolicyName is the name of an existing claim mapping policy in Pocket-ID, for policies not managed by a PocketIDClaimMappingPolicy in this cluster. It must match exactly one policy, except \"Built-in Policy\", which always selects the built-in policy.",
+              "maxLength": 255,
+              "minLength": 1,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "exactly one of name, policyName, or policyID must be set",
+              "rule": "(has(self.name) ? 1 : 0) + (has(self.policyName) ? 1 : 0) + (has(self.policyID) ? 1 : 0) == 1"
+            },
+            {
+              "message": "namespace may only be set together with name",
+              "rule": "!has(self.namespace) || has(self.name)"
+            }
           ]
         },
         "clientID": {
@@ -319,18 +387,11 @@
             }
           ]
         },
-        "darkLogoUrl": {
-          "description": "Deprecated: Use spec.logo.darkLogoUrl instead.",
+        "deviceCodeEnabled": {
+          "default": true,
+          "description": "Allows the device code grant for this client.",
           "type": [
-            "string",
-            "null"
-          ]
-        },
-        "description": {
-          "description": "Description is an optional description for the client",
-          "maxLength": 150,
-          "type": [
-            "string",
+            "boolean",
             "null"
           ]
         },
@@ -606,15 +667,8 @@
             "null"
           ]
         },
-        "logoUrl": {
-          "description": "Deprecated: Use spec.logo.logoUrl instead.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "logoutCallbackUrls": {
-          "description": "Logout callback URLs for the client.",
+          "description": "Logout callback URLs for the client. Unset clears any set outside the operator.",
           "items": {
             "type": "string"
           },
@@ -625,6 +679,14 @@
         },
         "name": {
           "description": "Name of the oidc client to create in Pocket ID. If omitted, defaults to metadata.name of the oidcclient resource.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Notes about the client, visible only to admins. Notes set outside the operator are overwritten.",
+          "maxLength": 5000,
           "type": [
             "string",
             "null"
@@ -667,11 +729,25 @@
         },
         "scim": {
           "additionalProperties": false,
-          "description": "SCIM configures SCIM provisioning for this OIDC client. Pocket ID will push user/group changes to the configured endpoint.",
+          "description": "SCIM configures SCIM provisioning for this OIDC client. The operator syncs users and groups to the endpoint every reconcile, and the client is only Ready once the sync succeeds.",
           "properties": {
+            "disabled": {
+              "description": "Disabled keeps the SCIM service provider configured but stops Pocket ID from syncing to it.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "endpoint": {
               "description": "Endpoint is the URL of the external SCIM service provider.",
               "type": "string"
+            },
+            "skipCertVerify": {
+              "description": "SkipCertVerify skips TLS certificate verification for the SCIM endpoint.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "tokenSecretRef": {
               "additionalProperties": false,
@@ -889,6 +965,13 @@
             "boolean",
             "null"
           ]
+        },
+        "tokenSigningAlg": {
+          "description": "Algorithm that signs this client's tokens, for example RS256, PS256, ES256, ES384, ML-DSA-65, or ML-DSA-87. When unset, the instance's default key signs them.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": [
@@ -956,6 +1039,13 @@
             "null"
           ]
         },
+        "builtInAPIResource": {
+          "description": "BuiltInAPIResource is the built-in Pocket ID API's resource, as Pocket-ID reports it, while spec.apiAccess grants it. It is the audience the client requests tokens for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "callbackUrls": {
           "description": "CallbackURLs are the current callback URLs from Pocket-ID",
           "items": {
@@ -973,6 +1063,13 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "claimMappingPolicyID": {
+          "description": "ClaimMappingPolicyID is the Pocket-ID ID of the claim mapping policy assigned to the client, or empty when it uses the instance's default policy.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -1063,13 +1160,6 @@
           ],
           "x-kubernetes-list-type": "map"
         },
-        "createdAt": {
-          "description": "CreatedAt is the creation timestamp from Pocket-ID",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "darkLogoReachable": {
           "description": "DarkLogoReachable reports whether Pocket-ID could fetch and store the dark logo from the URL the spec resolves to.",
           "type": [
@@ -1085,7 +1175,7 @@
           ]
         },
         "lastRotatedAt": {
-          "description": "LastRotatedAt is the time the client secret was last regenerated by the operator. Used to determine when the next scheduled rotation is due.",
+          "description": "LastRotatedAt is the time the operator last generated a client secret. It is informational: rotation is scheduled from the credentials Secret's pocketid.internal/last-rotated-at annotation.",
           "format": "date-time",
           "type": [
             "string",
@@ -1108,26 +1198,6 @@
         },
         "logoutCallbackUrls": {
           "description": "LogoutCallbackURLs are the current logout callback URLs from Pocket-ID",
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "managedAPIPermissionIDs": {
-          "description": "ManagedAPIPermissionIDs are the Pocket-ID API permission IDs the operator last pushed as this client's API access (both delegated and client-credentials).",
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "managedAPIs": {
-          "description": "ManagedAPIs are the Pocket-ID API IDs the operator last granted this client.",
           "items": {
             "type": "string"
           },
