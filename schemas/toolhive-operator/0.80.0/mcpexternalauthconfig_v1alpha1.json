@@ -351,11 +351,12 @@
                             "items": {
                               "enum": [
                                 "jwt_bearer",
-                                "id_jag"
+                                "id_jag",
+                                "wag"
                               ],
                               "type": "string"
                             },
-                            "maxItems": 2,
+                            "maxItems": 3,
                             "minItems": 1,
                             "type": [
                               "array",
@@ -386,6 +387,12 @@
                             "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
                             "type": "string"
                           },
+                          "singleTenantIssuer": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
                           "subjectBindings": {
                             "items": {
                               "additionalProperties": false,
@@ -402,23 +409,111 @@
                                   "type": "array",
                                   "x-kubernetes-list-type": "atomic"
                                 },
+                                "claim": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "name": {
+                                      "maxLength": 256,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "value": {
+                                      "maxLength": 256,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "value"
+                                  ],
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "x-kubernetes-validations": [
+                                    {
+                                      "message": "claim name is reserved; use a claim the agent platform asserts",
+                                      "rule": "!(self.name in ['sub', 'iss', 'aud', 'exp', 'iat', 'nbf', 'jti', 'name', 'email', 'scope', 'scp', 'may_act', 'nickname', 'act', 'cnf', 'authorization_details', 'at_hash', 'c_hash'])"
+                                    },
+                                    {
+                                      "message": "claim name must not have leading or trailing white space",
+                                      "rule": "self.name == self.name.trim()"
+                                    }
+                                  ]
+                                },
+                                "scopes": {
+                                  "items": {
+                                    "maxLength": 256,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "maxItems": 50,
+                                  "minItems": 1,
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ],
+                                  "x-kubernetes-list-type": "set"
+                                },
                                 "subject": {
                                   "maxLength": 256,
                                   "minLength": 1,
                                   "pattern": "^[^*]+$",
-                                  "type": "string"
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 }
                               },
                               "required": [
-                                "allowedResources",
-                                "subject"
+                                "allowedResources"
                               ],
-                              "type": "object"
+                              "type": "object",
+                              "x-kubernetes-validations": [
+                                {
+                                  "message": "exactly one of subject or claim must be set",
+                                  "rule": "has(self.subject) != has(self.claim)"
+                                }
+                              ]
                             },
                             "maxItems": 50,
                             "minItems": 1,
                             "type": "array",
                             "x-kubernetes-list-type": "atomic"
+                          },
+                          "tenantClaim": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "name": {
+                                "maxLength": 256,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "value": {
+                                "maxLength": 256,
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "value"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "x-kubernetes-validations": [
+                              {
+                                "message": "claim name is reserved; use a claim the agent platform asserts",
+                                "rule": "!(self.name in ['sub', 'iss', 'aud', 'exp', 'iat', 'nbf', 'jti', 'name', 'email', 'scope', 'scp', 'may_act', 'nickname', 'act', 'cnf', 'authorization_details', 'at_hash', 'c_hash'])"
+                              },
+                              {
+                                "message": "claim name must not have leading or trailing white space",
+                                "rule": "self.name == self.name.trim()"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -434,7 +529,31 @@
                           },
                           {
                             "message": "subjectBindings must not contain duplicate subjects",
-                            "rule": "self.subjectBindings.all(binding, self.subjectBindings.filter(other, other.subject == binding.subject).size() == 1)"
+                            "rule": "self.subjectBindings.all(binding, !has(binding.subject) || self.subjectBindings.filter(other, has(other.subject) \u0026\u0026 other.subject == binding.subject).size() == 1)"
+                          },
+                          {
+                            "message": "claim bindings require acceptedAssertionTypes to be exactly [\"wag\"]",
+                            "rule": "!self.subjectBindings.exists(binding, has(binding.claim)) || (has(self.acceptedAssertionTypes) \u0026\u0026 self.acceptedAssertionTypes.all(t, t == 'wag'))"
+                          },
+                          {
+                            "message": "acceptedAssertionTypes lists wag, so set tenantClaim (the claim that names this server's tenant at a shared agent platform) or singleTenantIssuer: true (the issuer signs for this server's tenant only)",
+                            "rule": "!(has(self.acceptedAssertionTypes) \u0026\u0026 'wag' in self.acceptedAssertionTypes) || has(self.tenantClaim) || (has(self.singleTenantIssuer) \u0026\u0026 self.singleTenantIssuer)"
+                          },
+                          {
+                            "message": "tenantClaim and singleTenantIssuer are mutually exclusive; set only one",
+                            "rule": "!(has(self.tenantClaim) \u0026\u0026 has(self.singleTenantIssuer) \u0026\u0026 self.singleTenantIssuer)"
+                          },
+                          {
+                            "message": "tenantClaim requires acceptedAssertionTypes to be exactly [\"wag\"]",
+                            "rule": "!has(self.tenantClaim) || (has(self.acceptedAssertionTypes) \u0026\u0026 self.acceptedAssertionTypes.all(t, t == 'wag'))"
+                          },
+                          {
+                            "message": "singleTenantIssuer requires wag in acceptedAssertionTypes",
+                            "rule": "!(has(self.singleTenantIssuer) \u0026\u0026 self.singleTenantIssuer) || (has(self.acceptedAssertionTypes) \u0026\u0026 'wag' in self.acceptedAssertionTypes)"
+                          },
+                          {
+                            "message": "acceptedAudiences must be omitted or empty when acceptedAssertionTypes lists both jwt_bearer and wag; a configured list would also let plain assertions name the issuer",
+                            "rule": "!(has(self.acceptedAssertionTypes) \u0026\u0026 'jwt_bearer' in self.acceptedAssertionTypes \u0026\u0026 'wag' in self.acceptedAssertionTypes) || !has(self.acceptedAudiences) || size(self.acceptedAudiences) == 0"
                           }
                         ]
                       },
@@ -1472,11 +1591,12 @@
                         "items": {
                           "enum": [
                             "jwt_bearer",
-                            "id_jag"
+                            "id_jag",
+                            "wag"
                           ],
                           "type": "string"
                         },
-                        "maxItems": 2,
+                        "maxItems": 3,
                         "minItems": 1,
                         "type": [
                           "array",
@@ -1502,6 +1622,12 @@
                         "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
                         "type": "string"
                       },
+                      "singleTenantIssuer": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
                       "subjectBindings": {
                         "items": {
                           "additionalProperties": false,
@@ -1518,23 +1644,111 @@
                               "type": "array",
                               "x-kubernetes-list-type": "atomic"
                             },
+                            "claim": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "name": {
+                                  "maxLength": 256,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "maxLength": 256,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "value"
+                              ],
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "x-kubernetes-validations": [
+                                {
+                                  "message": "claim name is reserved; use a claim the agent platform asserts",
+                                  "rule": "!(self.name in ['sub', 'iss', 'aud', 'exp', 'iat', 'nbf', 'jti', 'name', 'email', 'scope', 'scp', 'may_act', 'nickname', 'act', 'cnf', 'authorization_details', 'at_hash', 'c_hash'])"
+                                },
+                                {
+                                  "message": "claim name must not have leading or trailing white space",
+                                  "rule": "self.name == self.name.trim()"
+                                }
+                              ]
+                            },
+                            "scopes": {
+                              "items": {
+                                "maxLength": 256,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 50,
+                              "minItems": 1,
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "x-kubernetes-list-type": "set"
+                            },
                             "subject": {
                               "maxLength": 256,
                               "minLength": 1,
                               "pattern": "^[^*]+$",
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
-                            "allowedResources",
-                            "subject"
+                            "allowedResources"
                           ],
-                          "type": "object"
+                          "type": "object",
+                          "x-kubernetes-validations": [
+                            {
+                              "message": "exactly one of subject or claim must be set",
+                              "rule": "has(self.subject) != has(self.claim)"
+                            }
+                          ]
                         },
                         "maxItems": 50,
                         "minItems": 1,
                         "type": "array",
                         "x-kubernetes-list-type": "atomic"
+                      },
+                      "tenantClaim": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "value": {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "value"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "x-kubernetes-validations": [
+                          {
+                            "message": "claim name is reserved; use a claim the agent platform asserts",
+                            "rule": "!(self.name in ['sub', 'iss', 'aud', 'exp', 'iat', 'nbf', 'jti', 'name', 'email', 'scope', 'scp', 'may_act', 'nickname', 'act', 'cnf', 'authorization_details', 'at_hash', 'c_hash'])"
+                          },
+                          {
+                            "message": "claim name must not have leading or trailing white space",
+                            "rule": "self.name == self.name.trim()"
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -1552,7 +1766,31 @@
                       },
                       {
                         "message": "subjectBindings must not contain duplicate subjects",
-                        "rule": "self.subjectBindings.all(binding, self.subjectBindings.filter(other, other.subject == binding.subject).size() == 1)"
+                        "rule": "self.subjectBindings.all(binding, !has(binding.subject) || self.subjectBindings.filter(other, has(other.subject) \u0026\u0026 other.subject == binding.subject).size() == 1)"
+                      },
+                      {
+                        "message": "claim bindings require acceptedAssertionTypes to be exactly [\"wag\"]",
+                        "rule": "!self.subjectBindings.exists(binding, has(binding.claim)) || (has(self.acceptedAssertionTypes) \u0026\u0026 self.acceptedAssertionTypes.all(t, t == 'wag'))"
+                      },
+                      {
+                        "message": "acceptedAssertionTypes lists wag, so set tenantClaim (the claim that names this server's tenant at a shared agent platform) or singleTenantIssuer: true (the issuer signs for this server's tenant only)",
+                        "rule": "!(has(self.acceptedAssertionTypes) \u0026\u0026 'wag' in self.acceptedAssertionTypes) || has(self.tenantClaim) || (has(self.singleTenantIssuer) \u0026\u0026 self.singleTenantIssuer)"
+                      },
+                      {
+                        "message": "tenantClaim and singleTenantIssuer are mutually exclusive; set only one",
+                        "rule": "!(has(self.tenantClaim) \u0026\u0026 has(self.singleTenantIssuer) \u0026\u0026 self.singleTenantIssuer)"
+                      },
+                      {
+                        "message": "tenantClaim requires acceptedAssertionTypes to be exactly [\"wag\"]",
+                        "rule": "!has(self.tenantClaim) || (has(self.acceptedAssertionTypes) \u0026\u0026 self.acceptedAssertionTypes.all(t, t == 'wag'))"
+                      },
+                      {
+                        "message": "singleTenantIssuer requires wag in acceptedAssertionTypes",
+                        "rule": "!(has(self.singleTenantIssuer) \u0026\u0026 self.singleTenantIssuer) || (has(self.acceptedAssertionTypes) \u0026\u0026 'wag' in self.acceptedAssertionTypes)"
+                      },
+                      {
+                        "message": "acceptedAudiences must be omitted or empty when acceptedAssertionTypes lists both jwt_bearer and wag; a configured list would also let plain assertions name the issuer",
+                        "rule": "!(has(self.acceptedAssertionTypes) \u0026\u0026 'jwt_bearer' in self.acceptedAssertionTypes \u0026\u0026 'wag' in self.acceptedAssertionTypes) || !has(self.acceptedAudiences) || size(self.acceptedAudiences) == 0"
                       }
                     ]
                   },
@@ -1855,6 +2093,13 @@
                       "insecureAllowHTTP": {
                         "type": [
                           "boolean",
+                          "null"
+                        ]
+                      },
+                      "issuer": {
+                        "pattern": "^https?://.*$",
+                        "type": [
+                          "string",
                           "null"
                         ]
                       },
