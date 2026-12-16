@@ -107,11 +107,11 @@
         "envRefs": {
           "additionalProperties": {
             "additionalProperties": false,
-            "description": "ResourceRef identifies a resource from which information can be loaded.\nEnvironment variables, files on the filesystem, Kubernetes Secrets and literal\nstrings are currently supported.",
+            "description": "ResourceRef identifies a resource from which information can be loaded.\nKubernetes Secrets and literal strings are currently supported.",
             "properties": {
               "env": {
                 "additionalProperties": false,
-                "description": "Env selects an environment variable set on the operator process",
+                "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                 "properties": {
                   "name": {
                     "description": "Name of the environment variable",
@@ -128,7 +128,7 @@
               },
               "filesystem": {
                 "additionalProperties": false,
-                "description": "FileSystem selects a file on the operator's file system",
+                "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                 "properties": {
                   "path": {
                     "description": "Path on the filesystem to use to load information from.",
@@ -173,7 +173,7 @@
                     "type": "string"
                   },
                   "namespace": {
-                    "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                    "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                     "type": [
                       "string",
                       "null"
@@ -190,7 +190,11 @@
                 ]
               },
               "type": {
-                "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                "enum": [
+                  "Secret",
+                  "Literal"
+                ],
                 "type": "string"
               }
             },
@@ -285,15 +289,15 @@
         },
         "gitAuth": {
           "additionalProperties": false,
-          "description": "(optional) GitAuth allows configuring git authentication options\nThere are 3 different authentication options:\n  * SSH private key (and its optional password)\n  * Personal access token\n  * Basic auth username and password\nOnly one authentication mode will be considered if more than one option is specified,\nwith ssh private key/password preferred first, then personal access token, and finally\nbasic auth credentials.",
+          "description": "(optional) GitAuth allows configuring git authentication options\nThere are 4 different authentication options:\n  * SSH private key (and its optional password)\n  * Personal access token\n  * Basic auth username and password\n  * GitHub App (app ID, installation ID, and private key)\nOnly one authentication mode will be considered if more than one option is specified,\nwith ssh private key/password preferred first, then personal access token, then\nGitHub App credentials, and finally basic auth credentials.",
           "properties": {
             "accessToken": {
               "additionalProperties": false,
-              "description": "ResourceRef identifies a resource from which information can be loaded.\nEnvironment variables, files on the filesystem, Kubernetes Secrets and literal\nstrings are currently supported.",
+              "description": "PersonalAccessToken is a reference to a token that grants read access to the\nrepository contents. On GitHub, a fine-grained token needs the \"Contents: Read-only\"\nrepository permission, and a classic token needs the \"repo\" scope.\nThe reference must name a Kubernetes Secret.",
               "properties": {
                 "env": {
                   "additionalProperties": false,
-                  "description": "Env selects an environment variable set on the operator process",
+                  "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                   "properties": {
                     "name": {
                       "description": "Name of the environment variable",
@@ -310,7 +314,7 @@
                 },
                 "filesystem": {
                   "additionalProperties": false,
-                  "description": "FileSystem selects a file on the operator's file system",
+                  "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                   "properties": {
                     "path": {
                       "description": "Path on the filesystem to use to load information from.",
@@ -355,7 +359,7 @@
                       "type": "string"
                     },
                     "namespace": {
-                      "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                      "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                       "type": [
                         "string",
                         "null"
@@ -372,7 +376,11 @@
                   ]
                 },
                 "type": {
-                  "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                  "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                  "enum": [
+                    "Secret",
+                    "Literal"
+                  ],
                   "type": "string"
                 }
               },
@@ -382,6 +390,12 @@
               "type": [
                 "object",
                 "null"
+              ],
+              "x-kubernetes-validations": [
+                {
+                  "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                  "rule": "self.type == 'Secret'"
+                }
               ]
             },
             "basicAuth": {
@@ -390,11 +404,11 @@
               "properties": {
                 "password": {
                   "additionalProperties": false,
-                  "description": "ResourceRef identifies a resource from which information can be loaded.\nEnvironment variables, files on the filesystem, Kubernetes Secrets and literal\nstrings are currently supported.",
+                  "description": "Password is the password for the account named by userName.\nThe reference must name a Kubernetes Secret.",
                   "properties": {
                     "env": {
                       "additionalProperties": false,
-                      "description": "Env selects an environment variable set on the operator process",
+                      "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                       "properties": {
                         "name": {
                           "description": "Name of the environment variable",
@@ -411,7 +425,7 @@
                     },
                     "filesystem": {
                       "additionalProperties": false,
-                      "description": "FileSystem selects a file on the operator's file system",
+                      "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                       "properties": {
                         "path": {
                           "description": "Path on the filesystem to use to load information from.",
@@ -456,7 +470,7 @@
                           "type": "string"
                         },
                         "namespace": {
-                          "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                          "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                           "type": [
                             "string",
                             "null"
@@ -473,22 +487,32 @@
                       ]
                     },
                     "type": {
-                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                      "enum": [
+                        "Secret",
+                        "Literal"
+                      ],
                       "type": "string"
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                      "rule": "self.type == 'Secret'"
+                    }
+                  ]
                 },
                 "userName": {
                   "additionalProperties": false,
-                  "description": "ResourceRef identifies a resource from which information can be loaded.\nEnvironment variables, files on the filesystem, Kubernetes Secrets and literal\nstrings are currently supported.",
+                  "description": "UserName is the account name that grants access to the repository.\nThe reference must name a Kubernetes Secret.",
                   "properties": {
                     "env": {
                       "additionalProperties": false,
-                      "description": "Env selects an environment variable set on the operator process",
+                      "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                       "properties": {
                         "name": {
                           "description": "Name of the environment variable",
@@ -505,7 +529,7 @@
                     },
                     "filesystem": {
                       "additionalProperties": false,
-                      "description": "FileSystem selects a file on the operator's file system",
+                      "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                       "properties": {
                         "path": {
                           "description": "Path on the filesystem to use to load information from.",
@@ -550,7 +574,7 @@
                           "type": "string"
                         },
                         "namespace": {
-                          "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                          "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                           "type": [
                             "string",
                             "null"
@@ -567,14 +591,24 @@
                       ]
                     },
                     "type": {
-                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                      "enum": [
+                        "Secret",
+                        "Literal"
+                      ],
                       "type": "string"
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                      "rule": "self.type == 'Secret'"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -588,15 +622,15 @@
             },
             "githubApp": {
               "additionalProperties": false,
-              "description": "GitHubAppAuth configures GitHub App-based authentication for git operations.\nThe operator exchanges the app credentials for a short-lived installation access token.\nAll three fields are required and must reference a Kubernetes Secret.",
+              "description": "GitHubAppAuth configures GitHub App-based authentication for git operations.\nThe operator exchanges the app credentials for a short-lived installation access token.\nAll three fields are required and must reference a Kubernetes Secret.\nThe app must be installed on the repository and needs the \"Contents: Read-only\"\nrepository permission.",
               "properties": {
                 "appID": {
                   "additionalProperties": false,
-                  "description": "AppID is the numeric GitHub App ID, stored as a string in a Kubernetes Secret.",
+                  "description": "AppID is the numeric GitHub App ID.\nThe reference must name a Kubernetes Secret.",
                   "properties": {
                     "env": {
                       "additionalProperties": false,
-                      "description": "Env selects an environment variable set on the operator process",
+                      "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                       "properties": {
                         "name": {
                           "description": "Name of the environment variable",
@@ -613,7 +647,7 @@
                     },
                     "filesystem": {
                       "additionalProperties": false,
-                      "description": "FileSystem selects a file on the operator's file system",
+                      "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                       "properties": {
                         "path": {
                           "description": "Path on the filesystem to use to load information from.",
@@ -658,7 +692,7 @@
                           "type": "string"
                         },
                         "namespace": {
-                          "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                          "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                           "type": [
                             "string",
                             "null"
@@ -675,22 +709,32 @@
                       ]
                     },
                     "type": {
-                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                      "enum": [
+                        "Secret",
+                        "Literal"
+                      ],
                       "type": "string"
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                      "rule": "self.type == 'Secret'"
+                    }
+                  ]
                 },
                 "installationID": {
                   "additionalProperties": false,
-                  "description": "InstallationID is the numeric GitHub App installation ID, stored as a string in a Kubernetes Secret.",
+                  "description": "InstallationID is the numeric GitHub App installation ID.\nThe reference must name a Kubernetes Secret.",
                   "properties": {
                     "env": {
                       "additionalProperties": false,
-                      "description": "Env selects an environment variable set on the operator process",
+                      "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                       "properties": {
                         "name": {
                           "description": "Name of the environment variable",
@@ -707,7 +751,7 @@
                     },
                     "filesystem": {
                       "additionalProperties": false,
-                      "description": "FileSystem selects a file on the operator's file system",
+                      "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                       "properties": {
                         "path": {
                           "description": "Path on the filesystem to use to load information from.",
@@ -752,7 +796,7 @@
                           "type": "string"
                         },
                         "namespace": {
-                          "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                          "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                           "type": [
                             "string",
                             "null"
@@ -769,22 +813,32 @@
                       ]
                     },
                     "type": {
-                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                      "enum": [
+                        "Secret",
+                        "Literal"
+                      ],
                       "type": "string"
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                      "rule": "self.type == 'Secret'"
+                    }
+                  ]
                 },
                 "privateKey": {
                   "additionalProperties": false,
-                  "description": "PrivateKey is the PEM-encoded RSA private key of the GitHub App, stored in a Kubernetes Secret.",
+                  "description": "PrivateKey is the PEM-encoded RSA private key of the GitHub App.\nThe reference must name a Kubernetes Secret.",
                   "properties": {
                     "env": {
                       "additionalProperties": false,
-                      "description": "Env selects an environment variable set on the operator process",
+                      "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                       "properties": {
                         "name": {
                           "description": "Name of the environment variable",
@@ -801,7 +855,7 @@
                     },
                     "filesystem": {
                       "additionalProperties": false,
-                      "description": "FileSystem selects a file on the operator's file system",
+                      "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                       "properties": {
                         "path": {
                           "description": "Path on the filesystem to use to load information from.",
@@ -846,7 +900,7 @@
                           "type": "string"
                         },
                         "namespace": {
-                          "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                          "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                           "type": [
                             "string",
                             "null"
@@ -863,14 +917,24 @@
                       ]
                     },
                     "type": {
-                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                      "enum": [
+                        "Secret",
+                        "Literal"
+                      ],
                       "type": "string"
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                      "rule": "self.type == 'Secret'"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -889,11 +953,11 @@
               "properties": {
                 "password": {
                   "additionalProperties": false,
-                  "description": "ResourceRef identifies a resource from which information can be loaded.\nEnvironment variables, files on the filesystem, Kubernetes Secrets and literal\nstrings are currently supported.",
+                  "description": "Password unlocks the private key, when the key is encrypted.\nThe reference must name a Kubernetes Secret.",
                   "properties": {
                     "env": {
                       "additionalProperties": false,
-                      "description": "Env selects an environment variable set on the operator process",
+                      "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                       "properties": {
                         "name": {
                           "description": "Name of the environment variable",
@@ -910,7 +974,7 @@
                     },
                     "filesystem": {
                       "additionalProperties": false,
-                      "description": "FileSystem selects a file on the operator's file system",
+                      "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                       "properties": {
                         "path": {
                           "description": "Path on the filesystem to use to load information from.",
@@ -955,7 +1019,7 @@
                           "type": "string"
                         },
                         "namespace": {
-                          "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                          "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                           "type": [
                             "string",
                             "null"
@@ -972,7 +1036,11 @@
                       ]
                     },
                     "type": {
-                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                      "enum": [
+                        "Secret",
+                        "Literal"
+                      ],
                       "type": "string"
                     }
                   },
@@ -982,15 +1050,21 @@
                   "type": [
                     "object",
                     "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                      "rule": "self.type == 'Secret'"
+                    }
                   ]
                 },
                 "sshPrivateKey": {
                   "additionalProperties": false,
-                  "description": "ResourceRef identifies a resource from which information can be loaded.\nEnvironment variables, files on the filesystem, Kubernetes Secrets and literal\nstrings are currently supported.",
+                  "description": "SSHPrivateKey is the private key that grants access to the repository.\nThe reference must name a Kubernetes Secret.",
                   "properties": {
                     "env": {
                       "additionalProperties": false,
-                      "description": "Env selects an environment variable set on the operator process",
+                      "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                       "properties": {
                         "name": {
                           "description": "Name of the environment variable",
@@ -1007,7 +1081,7 @@
                     },
                     "filesystem": {
                       "additionalProperties": false,
-                      "description": "FileSystem selects a file on the operator's file system",
+                      "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                       "properties": {
                         "path": {
                           "description": "Path on the filesystem to use to load information from.",
@@ -1052,7 +1126,7 @@
                           "type": "string"
                         },
                         "namespace": {
-                          "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                          "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                           "type": [
                             "string",
                             "null"
@@ -1069,14 +1143,24 @@
                       ]
                     },
                     "type": {
-                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                      "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                      "enum": [
+                        "Secret",
+                        "Literal"
+                      ],
                       "type": "string"
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "A gitAuth reference supports type Secret only. Store the credential in a Kubernetes Secret and reference it.",
+                      "rule": "self.type == 'Secret'"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -1097,6 +1181,27 @@
           "description": "(optional) GitAuthSecret is the the name of a Secret containing an\nauthentication option for the git repository.\nThere are 3 different authentication options:\n  * Personal access token\n  * SSH private key (and it's optional password)\n  * Basic auth username and password\nOnly one authentication mode will be considered if more than one option is specified,\nwith ssh private key/password preferred first, then personal access token, and finally\nbasic auth credentials.\nDeprecated. Use GitAuth instead.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "maxUpdateFailures": {
+          "description": "MaxUpdateFailures controls how many consecutive update failures are retried\nbefore the Stack is marked Stalled. When unset, it defaults to 3.",
+          "format": "int64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "paths": {
+          "description": "(optional) When set, Paths restricts which commits start an update, as a list of globs\nrelative to the repository root. A new commit on Branch starts an update only when it changes\na file that the globs include. A leading \"!\" marks a glob as an exclude, and excludes\noverride includes. Special case: a list of only excludes includes every other path.\n\nA \"*\" matches across directory separators. This means \"*.md\" covers every markdown file\nat any depth.\n\nPaths applies only to new commits on Branch. A change to the Stack spec, a reconciliation\nrequest, and a retry of a failed update all run whatever Paths says.",
+          "items": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "maxItems": 100,
+          "type": [
+            "array",
             "null"
           ]
         },
@@ -1232,11 +1337,11 @@
         "secretsRef": {
           "additionalProperties": {
             "additionalProperties": false,
-            "description": "ResourceRef identifies a resource from which information can be loaded.\nEnvironment variables, files on the filesystem, Kubernetes Secrets and literal\nstrings are currently supported.",
+            "description": "ResourceRef identifies a resource from which information can be loaded.\nKubernetes Secrets and literal strings are currently supported.",
             "properties": {
               "env": {
                 "additionalProperties": false,
-                "description": "Env selects an environment variable set on the operator process",
+                "description": "Env is deprecated and has no effect. A reference of type Env is rejected.",
                 "properties": {
                   "name": {
                     "description": "Name of the environment variable",
@@ -1253,7 +1358,7 @@
               },
               "filesystem": {
                 "additionalProperties": false,
-                "description": "FileSystem selects a file on the operator's file system",
+                "description": "FileSystem is deprecated and has no effect. A reference of type FS is rejected.",
                 "properties": {
                   "path": {
                     "description": "Path on the filesystem to use to load information from.",
@@ -1298,7 +1403,7 @@
                     "type": "string"
                   },
                   "namespace": {
-                    "description": "Namespace where the Secret is stored. Deprecated; non-empty values will be considered invalid\nunless namespace isolation is disabled in the controller.",
+                    "description": "Namespace is deprecated and must be left empty. The operator reads a Secret\nonly from the Stack's own namespace.",
                     "type": [
                       "string",
                       "null"
@@ -1315,7 +1420,11 @@
                 ]
               },
               "type": {
-                "description": "SelectorType is required and signifies the type of selector. Must be one of:\nEnv, FS, Secret, Literal",
+                "description": "SelectorType is required and signifies the type of selector. Must be one of:\nSecret, Literal. A gitAuth reference accepts Secret only.",
+                "enum": [
+                  "Secret",
+                  "Literal"
+                ],
                 "type": "string"
               }
             },
@@ -12389,7 +12498,12 @@
                   ]
                 },
                 "securityProfile": {
-                  "description": "SecurityProfile declares the security profile of the workspace, either baseline or restricted.",
+                  "description": "SecurityProfile declares the security profile of the workspace, either baseline or restricted.\nThe empty string stays valid because the API server applies the default only to an absent field.",
+                  "enum": [
+                    "",
+                    "baseline",
+                    "restricted"
+                  ],
                   "type": [
                     "string",
                     "null"
