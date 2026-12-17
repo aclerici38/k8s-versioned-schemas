@@ -65,8 +65,8 @@
           ]
         },
         "ordinalPadding": {
-          "default": 0,
-          "description": "OrdinalPadding indicates how many digit places to pad with zeroes when constructing the pod ordinal.\nThis is used only when `scalingMode=StatefulSet`.",
+          "description": "OrdinalPadding indicates how many digit places to pad with zeroes when constructing the pod ordinal.\nThis is used only when `scalingMode=StatefulSet`.\n\nDeprecated: Use `ScaleStrategy.StatefulSet.OrdinalPadding` instead.",
+          "nullable": true,
           "type": [
             "integer",
             "null"
@@ -141,8 +141,8 @@
           ]
         },
         "pinToNode": {
-          "default": false,
-          "description": "PinToNode controls whether pods are pinned to the Kubernetes node they were first scheduled on.\nWhen enabled, pods will always run on the Kube node they were first scheduled on, regardless of its availability.\nKubernetes node pinnings are reset when:\n* The Node does not exist.\n* The new NodeSet pod no longer matches the Node it was pinned to.\nWhen disabled, all stored node pinnings are removed.\nUsed only when `scalingMode=StatefulSet`.",
+          "description": "PinToNode controls whether pods are pinned to the Kubernetes node they were first scheduled on.\nWhen enabled, pods will always run on the Kube node they were first scheduled on, regardless of its availability.\nKubernetes node pinnings are reset when:\n* The Node does not exist.\n* The Pod affinity no longer matches the Node it was pinned to.\nWhen disabled, all stored node pinnings are removed.\nUsed only when `scalingMode=StatefulSet`.\n\nDeprecated: Use `ScaleStrategy.StatefulSet.PinToNode` instead.",
+          "nullable": true,
           "type": [
             "boolean",
             "null"
@@ -153,7 +153,9 @@
           "description": "PruneSlurmNodeRecords controls when the operator deletes Slurm node records.",
           "enum": [
             "Never",
-            "NodeNotFound"
+            "NodeNotFound",
+            "Auto",
+            "Always"
           ],
           "type": [
             "string",
@@ -162,8 +164,9 @@
         },
         "replicas": {
           "default": 1,
-          "description": "replicas is the desired number of replicas of the given Template.\nThese are replicas in the sense that they are instantiations of the\nsame Template, but individual replicas also have a consistent identity.\nIf unspecified, defaults to 1.\nWhen ScalingMode is daemonset, this field is ignored.",
+          "description": "replicas is the desired number of replicas of the given Template.\nThese are replicas in the sense that they are instantiations of the\nsame Template, but individual replicas also have a consistent identity.\nIf unspecified, defaults to 1. Can be set to 0.\nUsed when `scaleStrategy.mode=StatefulSet` (or `ScalingMode=StatefulSet`).",
           "format": "int32",
+          "nullable": true,
           "type": [
             "integer",
             "null"
@@ -178,13 +181,70 @@
             "null"
           ]
         },
+        "scaleStrategy": {
+          "additionalProperties": false,
+          "description": "scaleStrategy indicates how pods are scaled.",
+          "properties": {
+            "daemonset": {
+              "description": "DaemonSet is used to communicate parameters when Mode is\nScalingModeDaemonset.",
+              "nullable": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "mode": {
+              "description": "Mode controls how the NodeSet scales pods.\n\"StatefulSet\" uses a fixed replica count; \"DaemonSet\" schedules one pod per matching node.",
+              "enum": [
+                "DaemonSet",
+                "StatefulSet"
+              ],
+              "nullable": true,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "statefulset": {
+              "additionalProperties": false,
+              "description": "StatefulSet is used to communicate parameters when Mode is\nScalingModeStatefulset.",
+              "nullable": true,
+              "properties": {
+                "ordinalPadding": {
+                  "description": "OrdinalPadding indicates how many digit places to pad with zeroes when constructing the pod ordinal.",
+                  "nullable": true,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "pinToNode": {
+                  "description": "PinToNode controls whether pods are pinned to the Kubernetes node they were first scheduled on.\nWhen enabled, pods will always run on the Kube node they were first scheduled on, regardless of its availability.\nKubernetes node pinnings are reset when:\n* The Node does not exist.\n* The Pod affinity no longer matches the Node it was pinned to.\nWhen disabled, all stored node pinnings are removed.",
+                  "nullable": true,
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "scalingMode": {
-          "default": "StatefulSet",
-          "description": "ScalingMode controls how the NodeSet scales pods.\n\"StatefulSet\" uses a fixed replica count; \"DaemonSet\" schedules one pod per matching node.",
+          "description": "ScalingMode controls how the NodeSet scales pods.\n\"StatefulSet\" uses a fixed replica count; \"DaemonSet\" schedules one pod per matching node.\n\nDeprecated: Use `ScaleStrategy.Mode` instead.",
           "enum": [
             "DaemonSet",
             "StatefulSet"
           ],
+          "nullable": true,
           "type": [
             "string",
             "null"
@@ -208,7 +268,7 @@
               "type": "boolean"
             },
             "extraSshdConfig": {
-              "description": "ExtraSshdConfig is added to the end of `sshd_config`.\nRef: https://man7.org/linux/man-pages/man5/sshd_config.5.html",
+              "description": "ExtraSshdConfig is added to the end of `sshd_config`.\nRef: https://man7.org/linux/man-pages/man5/sshd_config.5.html\n\nDeprecated: Volume mount ConfigMap under `/etc/ssh/sshd_config.d/` instead.",
               "type": [
                 "string",
                 "null"
@@ -216,7 +276,7 @@
             },
             "sssdConfRef": {
               "additionalProperties": false,
-              "description": "SssdConfRef is a reference to a secret containing the `sssd.conf`.",
+              "description": "SssdConfRef is a reference to a secret containing the `sssd.conf`.\n\nDeprecated: Volume mount Secret to `/etc/sssd/sssd.conf` instead.",
               "properties": {
                 "key": {
                   "description": "The key of the secret to select from.  Must be a valid secret key.",
@@ -241,16 +301,26 @@
               "required": [
                 "key"
               ],
-              "type": "object",
+              "type": [
+                "object",
+                "null"
+              ],
               "x-kubernetes-map-type": "atomic"
             }
           },
           "required": [
-            "enabled",
-            "sssdConfRef"
+            "enabled"
           ],
           "type": [
             "object",
+            "null"
+          ]
+        },
+        "syncTopology": {
+          "default": true,
+          "description": "SyncTopology controls whether topology is synced from Kubernetes node\nannotations into Slurm node records.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -341,6 +411,7 @@
                 "duration": {
                   "default": "30m",
                   "description": "The duration for which NodeSet updates should be conducted.\nRef: https://pkg.go.dev/time#ParseDuration\nRef: https://slurm.schedmd.com/scontrol.html#OPT_Duration",
+                  "nullable": true,
                   "type": [
                     "string",
                     "null"
@@ -360,6 +431,7 @@
                 "startTime": {
                   "description": "An RFC3339 timestamp at which to begin NodeSet updates.\nRef: https://datatracker.ietf.org/doc/html/rfc3339#section-5.8\nRef: https://slurm.schedmd.com/scontrol.html#OPT_StartTime_1",
                   "format": "date-time",
+                  "nullable": true,
                   "type": [
                     "string",
                     "null"
