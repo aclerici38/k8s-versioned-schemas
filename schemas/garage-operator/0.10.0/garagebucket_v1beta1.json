@@ -36,39 +36,6 @@
           "additionalProperties": false,
           "description": "ClusterRef references the GarageCluster this bucket belongs to",
           "properties": {
-            "kubeConfigSecretRef": {
-              "additionalProperties": false,
-              "description": "KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.\nIt is currently rejected by admission because the operator does not use it.",
-              "properties": {
-                "key": {
-                  "description": "The key of the secret to select from.  Must be a valid secret key.",
-                  "type": "string"
-                },
-                "name": {
-                  "default": "",
-                  "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "optional": {
-                  "description": "Specify whether the Secret or its key must be defined",
-                  "type": [
-                    "boolean",
-                    "null"
-                  ]
-                }
-              },
-              "required": [
-                "key"
-              ],
-              "type": [
-                "object",
-                "null"
-              ],
-              "x-kubernetes-map-type": "atomic"
-            },
             "name": {
               "description": "Name of the GarageCluster resource.",
               "maxLength": 253,
@@ -238,6 +205,12 @@
                     "type": [
                       "object",
                       "null"
+                    ],
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "objectSizeGreaterThan must be less than objectSizeLessThan",
+                        "rule": "!has(self.objectSizeGreaterThan) || !has(self.objectSizeLessThan) || self.objectSizeGreaterThan \u003c self.objectSizeLessThan"
+                      }
                     ]
                   },
                   "id": {
@@ -261,12 +234,26 @@
                 "required": [
                   "id"
                 ],
-                "type": "object"
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "at least one of expirationDays, expirationDate, or abortIncompleteMultipartUploadDays must be set",
+                    "rule": "has(self.expirationDays) || has(self.expirationDate) || has(self.abortIncompleteMultipartUploadDays)"
+                  },
+                  {
+                    "message": "expirationDays and expirationDate are mutually exclusive",
+                    "rule": "!(has(self.expirationDays) \u0026\u0026 has(self.expirationDate))"
+                  }
+                ]
               },
               "type": [
                 "array",
                 "null"
-              ]
+              ],
+              "x-kubernetes-list-map-keys": [
+                "id"
+              ],
+              "x-kubernetes-list-type": "map"
             }
           },
           "type": [
@@ -582,6 +569,12 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "exactly one of websiteExposure.ingress or websiteExposure.gateway must be set",
+              "rule": "has(self.ingress) != has(self.gateway)"
+            }
           ]
         }
       },
@@ -596,7 +589,11 @@
         },
         {
           "message": "clusterRef.namespace is immutable after creation",
-          "rule": "!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__"
+          "rule": "has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__) \u0026\u0026 (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__)"
+        },
+        {
+          "message": "websiteExposure requires spec.website.enabled: true",
+          "rule": "!has(self.websiteExposure) || (has(self.website) \u0026\u0026 has(self.website.enabled) \u0026\u0026 self.website.enabled)"
         }
       ]
     },

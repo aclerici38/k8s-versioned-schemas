@@ -1031,39 +1031,6 @@
           "additionalProperties": false,
           "description": "ClusterRef references the GarageCluster this node belongs to.\nThe GarageNode inherits configuration from this cluster.",
           "properties": {
-            "kubeConfigSecretRef": {
-              "additionalProperties": false,
-              "description": "KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.\nIt is currently rejected by admission because the operator does not use it.",
-              "properties": {
-                "key": {
-                  "description": "The key of the secret to select from.  Must be a valid secret key.",
-                  "type": "string"
-                },
-                "name": {
-                  "default": "",
-                  "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "optional": {
-                  "description": "Specify whether the Secret or its key must be defined",
-                  "type": [
-                    "boolean",
-                    "null"
-                  ]
-                }
-              },
-              "required": [
-                "key"
-              ],
-              "type": [
-                "object",
-                "null"
-              ],
-              "x-kubernetes-map-type": "atomic"
-            },
             "name": {
               "description": "Name of the GarageCluster resource.",
               "maxLength": 253,
@@ -1605,39 +1572,6 @@
               "additionalProperties": false,
               "description": "RemoteClusterRef is retained for API compatibility but is not supported.\nSetting it is rejected because the operator has no remote-cluster client\nintegration for GarageNode reconciliation.",
               "properties": {
-                "kubeConfigSecretRef": {
-                  "additionalProperties": false,
-                  "description": "KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.\nIt is currently rejected by admission because the operator does not use it.",
-                  "properties": {
-                    "key": {
-                      "description": "The key of the secret to select from.  Must be a valid secret key.",
-                      "type": "string"
-                    },
-                    "name": {
-                      "default": "",
-                      "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "optional": {
-                      "description": "Specify whether the Secret or its key must be defined",
-                      "type": [
-                        "boolean",
-                        "null"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "key"
-                  ],
-                  "type": [
-                    "object",
-                    "null"
-                  ],
-                  "x-kubernetes-map-type": "atomic"
-                },
                 "name": {
                   "description": "Name of the GarageCluster resource.",
                   "maxLength": 253,
@@ -1960,36 +1894,9 @@
           "additionalProperties": false,
           "description": "PublicEndpoint configures a Kubernetes Service exposing this node's RPC port.\nParallel to GarageCluster's spec.publicEndpoint. When set to LoadBalancer type\nwithout network.rpcPublicAddr, the operator derives rpc_public_addr from the\nassigned ingress IP automatically.",
           "properties": {
-            "externalIP": {
-              "additionalProperties": false,
-              "description": "ExternalIP is retained for API compatibility but is not supported.\nSetting it is rejected because the operator does not consume the explicit\naddress mapping or template.",
-              "properties": {
-                "addressTemplate": {
-                  "description": "AddressTemplate is retained for API compatibility but is unsupported.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "addresses": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "description": "Addresses is retained for API compatibility but is unsupported.",
-                  "type": [
-                    "object",
-                    "null"
-                  ]
-                }
-              },
-              "type": [
-                "object",
-                "null"
-              ]
-            },
             "loadBalancer": {
               "additionalProperties": false,
-              "description": "LoadBalancer configuration",
+              "description": "LoadBalancer configuration (used when type is LoadBalancer)",
               "properties": {
                 "annotations": {
                   "additionalProperties": {
@@ -2026,7 +1933,7 @@
             },
             "nodePort": {
               "additionalProperties": false,
-              "description": "NodePort configuration",
+              "description": "NodePort configuration (used when type is NodePort)",
               "properties": {
                 "annotations": {
                   "additionalProperties": {
@@ -2078,9 +1985,7 @@
               "description": "Type specifies how nodes are exposed to remote clusters for RPC",
               "enum": [
                 "LoadBalancer",
-                "NodePort",
-                "ExternalIP",
-                "Headless"
+                "NodePort"
               ],
               "type": "string"
             }
@@ -2582,6 +2487,15 @@
                     "null"
                   ]
                 },
+                "subPath": {
+                  "description": "SubPath mounts a subdirectory of the existingClaim PVC at this volume's\nGarage directory instead of the claim root. It is only valid together\nwith existingClaim. Pointing storage.metadata and storage.data (or\nstorage.dataPaths[] entries) at the same existingClaim with distinct,\nnon-nested subPaths keeps a node's metadata and data on one PVC, so one\nordinary volume snapshot covers both. Every volume that shares a claim\nwith another volume of the same node must set a subPath. The pod then\ndeclares that claim once. Immutable like the rest of the volume source.",
+                  "maxLength": 253,
+                  "pattern": "^[^/.[:space:]][^/[:space:]]*(/[^/.[:space:]][^/[:space:]]*)*$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "type": {
                   "description": "Type specifies the volume type. Defaults to PersistentVolumeClaim.\nUse EmptyDir for ephemeral storage (e.g. testing).",
                   "enum": [
@@ -2801,6 +2715,15 @@
                       "null"
                     ]
                   },
+                  "subPath": {
+                    "description": "SubPath mounts a subdirectory of the existingClaim PVC at this volume's\nGarage directory instead of the claim root. It is only valid together\nwith existingClaim. Pointing storage.metadata and storage.data (or\nstorage.dataPaths[] entries) at the same existingClaim with distinct,\nnon-nested subPaths keeps a node's metadata and data on one PVC, so one\nordinary volume snapshot covers both. Every volume that shares a claim\nwith another volume of the same node must set a subPath. The pod then\ndeclares that claim once. Immutable like the rest of the volume source.",
+                    "maxLength": 253,
+                    "pattern": "^[^/.[:space:]][^/[:space:]]*(/[^/.[:space:]][^/[:space:]]*)*$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "type": {
                     "description": "Type specifies the volume type. Defaults to PersistentVolumeClaim.\nUse EmptyDir for ephemeral storage (e.g. testing).",
                     "enum": [
@@ -3008,6 +2931,15 @@
                 },
                 "storageClassName": {
                   "description": "StorageClassName for the dynamically provisioned PVC.\nUses the cluster default if not specified.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subPath": {
+                  "description": "SubPath mounts a subdirectory of the existingClaim PVC at this volume's\nGarage directory instead of the claim root. It is only valid together\nwith existingClaim. Pointing storage.metadata and storage.data (or\nstorage.dataPaths[] entries) at the same existingClaim with distinct,\nnon-nested subPaths keeps a node's metadata and data on one PVC, so one\nordinary volume snapshot covers both. Every volume that shares a claim\nwith another volume of the same node must set a subPath. The pod then\ndeclares that claim once. Immutable like the rest of the volume source.",
+                  "maxLength": 253,
+                  "pattern": "^[^/.[:space:]][^/[:space:]]*(/[^/.[:space:]][^/[:space:]]*)*$",
                   "type": [
                     "string",
                     "null"
@@ -3312,7 +3244,7 @@
         },
         {
           "message": "clusterRef.namespace is immutable after creation",
-          "rule": "!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__"
+          "rule": "has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__) \u0026\u0026 (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__)"
         },
         {
           "message": "backing is immutable after creation",
