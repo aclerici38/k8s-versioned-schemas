@@ -126,7 +126,7 @@
                     "x-kubernetes-list-type": "atomic"
                   },
                   "clientId": {
-                    "description": "ClientID is the OAuth client_id presented at the token endpoint.",
+                    "description": "ClientID is the OAuth client_id presented at the token endpoint. It must\nnot start with \"spiffe:\" (any case): that namespace is reserved for the\nSPIFFE IDs of SPIFFE clients.",
                     "maxLength": 256,
                     "minLength": 1,
                     "type": "string"
@@ -353,6 +353,21 @@
                                     }
                                   ]
                                 },
+                                "scopes": {
+                                  "description": "Scopes are the scopes this binding may grant for each of its\nallowedResources. Only allowed when acceptedAssertionTypes is exactly\n[\"wag\"]; the auth server refuses it otherwise when it validates the\npolicy. Every value must be in the server's supported scopes: the\noidcConfigRef scopes of the MCPServer or VirtualMCPServer that uses this\nconfig, or openid, profile, email and offline_access when those are empty.",
+                                  "items": {
+                                    "maxLength": 256,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "maxItems": 50,
+                                  "minItems": 1,
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ],
+                                  "x-kubernetes-list-type": "set"
+                                },
                                 "subject": {
                                   "description": "Subject is an exact assertion sub value. Wildcards are not supported.",
                                   "maxLength": 256,
@@ -492,7 +507,7 @@
                         "x-kubernetes-list-type": "set"
                       },
                       "clientId": {
-                        "description": "ClientID is the explicit OAuth client_id. It is never derived from a\nSPIFFE ID.",
+                        "description": "ClientID is the explicit OAuth client_id. It is never derived from a\nSPIFFE ID, and must not start with \"spiffe:\" (any case): that namespace is\nreserved for the SPIFFE IDs of SPIFFE clients.",
                         "maxLength": 253,
                         "minLength": 1,
                         "type": "string"
@@ -621,7 +636,7 @@
                             "x-kubernetes-list-type": "atomic"
                           },
                           "clientId": {
-                            "description": "ClientID is the OAuth client_id presented at the token endpoint.",
+                            "description": "ClientID is the OAuth client_id presented at the token endpoint. It must\nnot start with \"spiffe:\" (any case): that namespace is reserved for the\nSPIFFE IDs of SPIFFE clients.",
                             "maxLength": 256,
                             "minLength": 1,
                             "type": "string"
@@ -1704,6 +1719,21 @@
                                 }
                               ]
                             },
+                            "scopes": {
+                              "description": "Scopes are the scopes this binding may grant for each of its\nallowedResources. Only allowed when acceptedAssertionTypes is exactly\n[\"wag\"]; the auth server refuses it otherwise when it validates the\npolicy. Every value must be in the server's supported scopes: the\noidcConfigRef scopes of the MCPServer or VirtualMCPServer that uses this\nconfig, or openid, profile, email and offline_access when those are empty.",
+                              "items": {
+                                "maxLength": 256,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 50,
+                              "minItems": 1,
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "x-kubernetes-list-type": "set"
+                            },
                             "subject": {
                               "description": "Subject is an exact assertion sub value. Wildcards are not supported.",
                               "maxLength": 256,
@@ -2142,9 +2172,17 @@
                         ]
                       },
                       "insecureAllowHTTP": {
-                        "description": "InsecureAllowHTTP permits plain-HTTP authorization, token and userinfo\nendpoint URLs for this upstream. Only for in-cluster development\nenvironments (e.g. an OAuth2 provider served over HTTP in a kind cluster)\nwhere TLS is not available. Never set this in production.",
+                        "description": "InsecureAllowHTTP permits plain-HTTP authorization, token and userinfo\nendpoint URLs, and a plain-HTTP issuer, for this upstream. Only for\nin-cluster development environments (e.g. an OAuth2 provider served over\nHTTP in a kind cluster) where TLS is not available. Never set this in\nproduction.",
                         "type": [
                           "boolean",
+                          "null"
+                        ]
+                      },
+                      "issuer": {
+                        "description": "Issuer is the issuer identifier the upstream puts in the iss parameter of its\nauthorization responses (RFC 9207). It must be exactly the value the IdP sends in\niss, so no trailing slash unless the IdP sends one, and must not have a query or\nfragment. There are two cases:\n- Set it only for an upstream that sends iss in every authorization response\n  (GitHub, for one, does not): with more than one provider, a response without iss\n  is then refused. With it, the provider can share a callback route with other\n  providers, because iss tells its responses apart (see redirectUri).\n- A provider that is a second client at the authorization server of an OIDC\n  provider (Google sign-in plus an OAuth 2.0 provider for Google Drive) does not need\n  it when both use the same token endpoint: its responses, which carry the OIDC\n  provider's issuer, are accepted. With a different token endpoint, set it, or those\n  responses are refused as the other provider's.",
+                        "pattern": "^https?://.*$",
+                        "type": [
+                          "string",
                           "null"
                         ]
                       },
@@ -2156,7 +2194,7 @@
                         ]
                       },
                       "redirectUri": {
-                        "description": "RedirectURI is the callback URL where the upstream IdP will redirect after authentication.\nWhen not specified, defaults to `{resourceUrl}/oauth/callback` where `resourceUrl` is the\nURL associated with the resource (e.g., MCPServer or vMCP) using this config.\nIts hostname must match the browser-facing authorization endpoint (`issuer`, or\n`authorizationEndpointBaseUrl` when set): the callback is bound to the browser that\nstarted the login by a host-only cookie, so a different host rejects every browser login.",
+                        "description": "RedirectURI is the callback URL where the upstream IdP will redirect after authentication.\nWhen not specified, defaults to `{resourceUrl}/oauth/callback` where `resourceUrl` is the\nURL associated with the resource (e.g., MCPServer or vMCP) using this config.\nA path ending in `/oauth/callback/{segment}` points at that per-provider callback route.\nWith more than one provider, the route a response arrives on and its RFC 9207 iss are\nhow the auth server tells which provider answered. Give each provider whose IdP does\nnot send iss (an OAuth 2.0 provider without `issuer`, such as GitHub) its own route,\n`{resourceUrl}/oauth/callback/{name}`: providers that share a route and send no iss\ncannot be told apart, and the auth server logs a warning at startup naming each such\nprovider and the URI to register. A later release will refuse those layouts and default\nevery provider after the first to its own route. With two or more providers, a\nper-provider route followed by a slash fails validation.\nRegister this URI with the upstream IdP. Its hostname must match the browser-facing authorization endpoint (the auth server's `issuer`, or\n`authorizationEndpointBaseUrl` when set): the callback is bound to the browser that\nstarted the login by a host-only cookie, so a different host rejects every browser login.",
                         "type": [
                           "string",
                           "null"
@@ -2195,26 +2233,26 @@
                         "description": "TokenResponseMapping configures custom field extraction from non-standard token responses.\nSome OAuth providers (e.g., GovSlack) nest token fields under non-standard paths\ninstead of returning them at the top level. When set, ToolHive performs the token\nexchange HTTP call directly and extracts fields using the configured dot-notation paths.\nIf nil, standard OAuth 2.0 token response parsing is used.\nFor extracting user identity from the token response, see IdentityFromToken.",
                         "properties": {
                           "accessTokenPath": {
-                            "description": "AccessTokenPath is the dot-notation path to the access token in the response.\nExample: \"authed_user.access_token\"",
+                            "description": "AccessTokenPath is the dot-notation path to the access token in the response.\nExample: \"authed_user.access_token\"\nSign-in fails when the authorization code response has nothing at this path;\na refresh response without it is read from its top-level access_token and\nrefresh_token.",
                             "minLength": 1,
                             "type": "string"
                           },
                           "expiresInPath": {
-                            "description": "ExpiresInPath is the dot-notation path to the expires_in value (in seconds).\nIf not specified, defaults to \"expires_in\".",
+                            "description": "ExpiresInPath is the dot-notation path to the expires_in value (in seconds).\nIf not specified, defaults to \"expires_in\" next to the access token.\nWhen nothing is at the path, the top-level expires_in is used.",
                             "type": [
                               "string",
                               "null"
                             ]
                           },
                           "refreshTokenPath": {
-                            "description": "RefreshTokenPath is the dot-notation path to the refresh token in the response.\nIf not specified, defaults to \"refresh_token\".",
+                            "description": "RefreshTokenPath is the dot-notation path to the refresh token in the response.\nIf not specified, defaults to \"refresh_token\" next to the access token (for\naccessTokenPath \"authed_user.access_token\", \"authed_user.refresh_token\").\nWhen the access token is found at its path, a refresh token missing at this\npath is left unset rather than taken from the top level of the response.",
                             "type": [
                               "string",
                               "null"
                             ]
                           },
                           "scopePath": {
-                            "description": "ScopePath is the dot-notation path to the scope string in the response.\nIf not specified, defaults to \"scope\".",
+                            "description": "ScopePath is the dot-notation path to the scope string in the response.\nIf not specified, defaults to \"scope\" next to the access token (for\naccessTokenPath \"authed_user.access_token\", \"authed_user.scope\").\nWhen nothing is at the path, the top-level scope is used.",
                             "type": [
                               "string",
                               "null"
@@ -2575,7 +2613,7 @@
                         ]
                       },
                       "redirectUri": {
-                        "description": "RedirectURI is the callback URL where the upstream IdP will redirect after authentication.\nWhen not specified, defaults to `{resourceUrl}/oauth/callback` where `resourceUrl` is the\nURL associated with the resource (e.g., MCPServer or vMCP) using this config.\nIts hostname must match the browser-facing authorization endpoint (`issuer`, or\n`authorizationEndpointBaseUrl` when set): the callback is bound to the browser that\nstarted the login by a host-only cookie, so a different host rejects every browser login.",
+                        "description": "RedirectURI is the callback URL where the upstream IdP will redirect after authentication.\nWhen not specified, defaults to `{resourceUrl}/oauth/callback` where `resourceUrl` is the\nURL associated with the resource (e.g., MCPServer or vMCP) using this config.\nA path ending in `/oauth/callback/{segment}` points at that per-provider callback route.\nWith more than one provider, the route a response arrives on and its RFC 9207 iss are\nhow the auth server tells which provider answered. Give each provider whose IdP does\nnot send iss (an OAuth 2.0 provider without `issuer`, such as GitHub) its own route,\n`{resourceUrl}/oauth/callback/{name}`: providers that share a route and send no iss\ncannot be told apart, and the auth server logs a warning at startup naming each such\nprovider and the URI to register. A later release will refuse those layouts and default\nevery provider after the first to its own route. With two or more providers, a\nper-provider route followed by a slash fails validation.\nRegister this URI with the upstream IdP. Its hostname must match the browser-facing authorization endpoint (the auth server's `issuer`, or\n`authorizationEndpointBaseUrl` when set): the callback is bound to the browser that\nstarted the login by a host-only cookie, so a different host rejects every browser login.",
                         "type": [
                           "string",
                           "null"
@@ -3186,8 +3224,8 @@
                   ]
                 },
                 "maxDelegationDepth": {
-                  "default": 10,
-                  "description": "MaxDelegationDepth caps how many nested RFC 8693 \"act\" entries are\nrecorded in an audit event's delegation chain. Deeper chains are\ntruncated (marked with truncated=true). Defaults to 10 when unset.",
+                  "default": 16,
+                  "description": "MaxDelegationDepth caps how many nested RFC 8693 \"act\" entries are\nrecorded in an audit event's delegation chain. Deeper chains are\ntruncated (marked with truncated=true). Defaults to 16 when unset.",
                   "minimum": 1,
                   "type": [
                     "integer",
@@ -4131,7 +4169,7 @@
                       ]
                     },
                     "resource": {
-                      "description": "Resource is the OAuth 2.0 resource indicator (RFC 8707).\nUsed in WWW-Authenticate header and OAuth discovery metadata (RFC 9728).\nIf not specified, defaults to Audience.",
+                      "description": "Resource is the OAuth 2.0 resource indicator (RFC 8707).\nUsed in WWW-Authenticate header and OAuth discovery metadata (RFC 9728).\nScopeAuthorization requires an explicit canonical HTTP(S) gateway URL here.",
                       "type": [
                         "string",
                         "null"
@@ -4159,6 +4197,112 @@
                     "audience",
                     "clientId",
                     "issuer"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "scopeAuthorization": {
+                  "additionalProperties": false,
+                  "description": "ScopeAuthorization requires incoming OAuth scopes for selected advertised tools.\nOmitted leaves scope authorization disabled. Requires OIDC authentication.",
+                  "properties": {
+                    "claimName": {
+                      "description": "ClaimName selects the validated incoming claim, defaulting to scope.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "responseMode": {
+                      "description": "ResponseMode is http (default HTTP 403), tool-result, or auto.\nAuto uses tool results only for exact configured client name/version pairs.",
+                      "enum": [
+                        "http",
+                        "tool-result",
+                        "auto"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "scopeImplications": {
+                      "additionalProperties": {
+                        "description": "OAuthScopeSet contains distinct RFC 6749 scope tokens.",
+                        "items": {
+                          "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$",
+                          "type": "string"
+                        },
+                        "maxItems": 256,
+                        "minItems": 1,
+                        "type": "array",
+                        "x-kubernetes-list-type": "set"
+                      },
+                      "description": "ScopeImplications declares issuer-defined scope hierarchy, without prefix inference.",
+                      "maxProperties": 256,
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "toolResultClients": {
+                      "description": "ToolResultClients lists client releases verified to support tool-result challenges.\nUnknown or missing client information falls back to HTTP 403 in auto mode.",
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "ScopeClientProfile selects refusal encoding only; it never grants authorization.",
+                        "properties": {
+                          "name": {
+                            "description": "Name is the exact clientInfo.name value of a verified client release.",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "pattern": "[^\\s\\x0b\\x85\\p{Z}]",
+                            "type": "string"
+                          },
+                          "version": {
+                            "description": "Version is the exact clientInfo.version value of a verified client release.",
+                            "maxLength": 128,
+                            "minLength": 1,
+                            "pattern": "[^\\s\\x0b\\x85\\p{Z}]",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 64,
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "x-kubernetes-list-map-keys": [
+                        "name",
+                        "version"
+                      ],
+                      "x-kubernetes-list-type": "map"
+                    },
+                    "tools": {
+                      "additionalProperties": {
+                        "description": "OAuthScopeSet contains distinct RFC 6749 scope tokens.",
+                        "items": {
+                          "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$",
+                          "type": "string"
+                        },
+                        "maxItems": 256,
+                        "minItems": 1,
+                        "type": "array",
+                        "x-kubernetes-list-type": "set"
+                      },
+                      "description": "Tools maps exact advertised tool names to all required OAuth scopes.",
+                      "maxProperties": 256,
+                      "minProperties": 1,
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "tools"
                   ],
                   "type": [
                     "object",
@@ -4673,7 +4817,7 @@
                             ]
                           },
                           "subjectProviderName": {
-                            "description": "SubjectProviderName selects which upstream provider's token to use as the\nweb identity token for AssumeRoleWithWebIdentity. When set, the token is\nlooked up from Identity.UpstreamTokens instead of the request's\nAuthorization header.",
+                            "description": "SubjectProviderName selects the provider for the web identity token used by\nAssumeRoleWithWebIdentity. An unnamed provider, or a direct identity's own\nprovider, uses Identity.Token. The direct token is not stored in\nIdentity.UpstreamTokens or Identity.UpstreamIDTokens. Other named providers\nuse the delegated credential reader or Identity.UpstreamTokens, depending\non the route.",
                             "type": [
                               "string",
                               "null"
@@ -4773,7 +4917,7 @@
                             "x-kubernetes-list-type": "atomic"
                           },
                           "subjectTokenProviderName": {
-                            "description": "SubjectTokenProviderName selects which upstream provider's token to use as the\nsubject (assertion) token for the OBO exchange. When set, the token is looked\nup from Identity.UpstreamTokens[SubjectTokenProviderName]; when omitted, the\ninbound end-user token (Identity.Token) is used directly. Behind an embedded\nauth server an omitted value defaults to its upstream provider, and is an\nerror when it has more than one (see DefaultSubjectProviderName).\nMatches the operator CRD's SubjectTokenProviderName field; the OBO\nconverter maps it to the runtime contract without renaming.",
+                            "description": "SubjectTokenProviderName selects the provider for the OBO assertion token.\nAn unnamed provider, or a direct identity's own provider, uses Identity.Token.\nThe direct token is not stored in Identity.UpstreamTokens or Identity.UpstreamIDTokens.\nOther named providers use the delegated credential reader on the delegated\nroute and Identity.UpstreamTokens on the other supported routes. Behind an embedded\nauth server an omitted value defaults to its upstream provider, and is an\nerror when it has more than one (see DefaultSubjectProviderName).\nMatches the operator CRD's SubjectTokenProviderName field; the OBO\nconverter maps it to the runtime contract without renaming.",
                             "type": [
                               "string",
                               "null"
@@ -4836,7 +4980,7 @@
                             "x-kubernetes-list-type": "atomic"
                           },
                           "subjectProviderName": {
-                            "description": "SubjectProviderName selects which upstream provider's token to use as the\nsubject token. When set, the token is looked up from Identity.UpstreamTokens\ninstead of using Identity.Token.\nWhen left empty and an embedded authorization server is configured, the system\nautomatically populates this field with the first configured upstream provider name.\nSet it explicitly to override that default or to select a specific provider when\nmultiple upstreams are configured.",
+                            "description": "SubjectProviderName selects the provider for the exchange subject token.\nAn unnamed provider, or a direct identity's own provider, uses Identity.Token.\nThe direct token is not stored in Identity.UpstreamTokens or Identity.UpstreamIDTokens.\nOther named providers use the delegated credential reader on the delegated\nroute and Identity.UpstreamTokens on the other supported routes.\nWhen left empty and an embedded authorization server is configured, the system\nautomatically populates this field with the first configured upstream provider name.\nSet it explicitly to override that default or to select a specific provider when\nmultiple upstreams are configured.",
                             "type": [
                               "string",
                               "null"
@@ -4871,7 +5015,7 @@
                         "description": "UpstreamInject contains configuration for upstream inject auth strategy.\nUsed when Type = \"upstream_inject\".",
                         "properties": {
                           "providerName": {
-                            "description": "ProviderName is the name of the upstream provider configured in the\nembedded authorization server. Must match an entry in AuthServer.Upstreams.",
+                            "description": "ProviderName is the name of the upstream provider configured in the\nembedded authorization server. Must match an entry in AuthServer.Upstreams.\nOn the direct route, the own-provider token stays in Identity.Token, not\nin either upstream token map, and upstream_inject refuses that provider\nwith ErrDirectCredentialNotForwardable.",
                             "type": "string"
                           }
                         },
@@ -4931,7 +5075,7 @@
                             "x-kubernetes-list-type": "atomic"
                           },
                           "subjectProviderName": {
-                            "description": "SubjectProviderName selects which upstream provider's ID token to use.\nAuto-populated when embedded AS is active.",
+                            "description": "SubjectProviderName selects which upstream provider's ID token to use.\nA direct identity's own-provider access token stays in Identity.Token, not\nin either upstream token map. xaa refuses that provider with\nErrDirectCredentialNotForwardable instead of using it as an ID token.\nAuto-populated when embedded AS is active.",
                             "type": [
                               "string",
                               "null"
@@ -4997,7 +5141,7 @@
                     ],
                     "type": "object"
                   },
-                  "description": "Backends contains per-backend auth configuration.",
+                  "description": "Backends contains per-backend auth configuration. An entry overrides the\nauth a backend's workload references in every source mode. With source\n\"discovered\", an entry of type \"discovered\" instead keeps the workload's own\nauth, and the backend is unauthenticated when the workload references none.",
                   "type": [
                     "object",
                     "null"
@@ -5097,7 +5241,7 @@
                           ]
                         },
                         "subjectProviderName": {
-                          "description": "SubjectProviderName selects which upstream provider's token to use as the\nweb identity token for AssumeRoleWithWebIdentity. When set, the token is\nlooked up from Identity.UpstreamTokens instead of the request's\nAuthorization header.",
+                          "description": "SubjectProviderName selects the provider for the web identity token used by\nAssumeRoleWithWebIdentity. An unnamed provider, or a direct identity's own\nprovider, uses Identity.Token. The direct token is not stored in\nIdentity.UpstreamTokens or Identity.UpstreamIDTokens. Other named providers\nuse the delegated credential reader or Identity.UpstreamTokens, depending\non the route.",
                           "type": [
                             "string",
                             "null"
@@ -5197,7 +5341,7 @@
                           "x-kubernetes-list-type": "atomic"
                         },
                         "subjectTokenProviderName": {
-                          "description": "SubjectTokenProviderName selects which upstream provider's token to use as the\nsubject (assertion) token for the OBO exchange. When set, the token is looked\nup from Identity.UpstreamTokens[SubjectTokenProviderName]; when omitted, the\ninbound end-user token (Identity.Token) is used directly. Behind an embedded\nauth server an omitted value defaults to its upstream provider, and is an\nerror when it has more than one (see DefaultSubjectProviderName).\nMatches the operator CRD's SubjectTokenProviderName field; the OBO\nconverter maps it to the runtime contract without renaming.",
+                          "description": "SubjectTokenProviderName selects the provider for the OBO assertion token.\nAn unnamed provider, or a direct identity's own provider, uses Identity.Token.\nThe direct token is not stored in Identity.UpstreamTokens or Identity.UpstreamIDTokens.\nOther named providers use the delegated credential reader on the delegated\nroute and Identity.UpstreamTokens on the other supported routes. Behind an embedded\nauth server an omitted value defaults to its upstream provider, and is an\nerror when it has more than one (see DefaultSubjectProviderName).\nMatches the operator CRD's SubjectTokenProviderName field; the OBO\nconverter maps it to the runtime contract without renaming.",
                           "type": [
                             "string",
                             "null"
@@ -5260,7 +5404,7 @@
                           "x-kubernetes-list-type": "atomic"
                         },
                         "subjectProviderName": {
-                          "description": "SubjectProviderName selects which upstream provider's token to use as the\nsubject token. When set, the token is looked up from Identity.UpstreamTokens\ninstead of using Identity.Token.\nWhen left empty and an embedded authorization server is configured, the system\nautomatically populates this field with the first configured upstream provider name.\nSet it explicitly to override that default or to select a specific provider when\nmultiple upstreams are configured.",
+                          "description": "SubjectProviderName selects the provider for the exchange subject token.\nAn unnamed provider, or a direct identity's own provider, uses Identity.Token.\nThe direct token is not stored in Identity.UpstreamTokens or Identity.UpstreamIDTokens.\nOther named providers use the delegated credential reader on the delegated\nroute and Identity.UpstreamTokens on the other supported routes.\nWhen left empty and an embedded authorization server is configured, the system\nautomatically populates this field with the first configured upstream provider name.\nSet it explicitly to override that default or to select a specific provider when\nmultiple upstreams are configured.",
                           "type": [
                             "string",
                             "null"
@@ -5295,7 +5439,7 @@
                       "description": "UpstreamInject contains configuration for upstream inject auth strategy.\nUsed when Type = \"upstream_inject\".",
                       "properties": {
                         "providerName": {
-                          "description": "ProviderName is the name of the upstream provider configured in the\nembedded authorization server. Must match an entry in AuthServer.Upstreams.",
+                          "description": "ProviderName is the name of the upstream provider configured in the\nembedded authorization server. Must match an entry in AuthServer.Upstreams.\nOn the direct route, the own-provider token stays in Identity.Token, not\nin either upstream token map, and upstream_inject refuses that provider\nwith ErrDirectCredentialNotForwardable.",
                           "type": "string"
                         }
                       },
@@ -5355,7 +5499,7 @@
                           "x-kubernetes-list-type": "atomic"
                         },
                         "subjectProviderName": {
-                          "description": "SubjectProviderName selects which upstream provider's ID token to use.\nAuto-populated when embedded AS is active.",
+                          "description": "SubjectProviderName selects which upstream provider's ID token to use.\nA direct identity's own-provider access token stays in Identity.Token, not\nin either upstream token map. xaa refuses that provider with\nErrDirectCredentialNotForwardable instead of using it as an ID token.\nAuto-populated when embedded AS is active.",
                           "type": [
                             "string",
                             "null"
@@ -6095,6 +6239,112 @@
                 "null"
               ]
             },
+            "scopeAuthorization": {
+              "additionalProperties": false,
+              "description": "ScopeAuthorization optionally requires incoming-token scopes for direct tools.\nOmitted configuration preserves existing authorization behavior. Requires an\nexplicit HTTP(S) oidcConfigRef.resourceUrl and the Authorization token header.",
+              "properties": {
+                "claimName": {
+                  "description": "ClaimName selects the validated incoming claim, defaulting to scope.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "responseMode": {
+                  "description": "ResponseMode is http (default HTTP 403), tool-result, or auto.\nAuto uses tool results only for exact configured client name/version pairs.",
+                  "enum": [
+                    "http",
+                    "tool-result",
+                    "auto"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "scopeImplications": {
+                  "additionalProperties": {
+                    "description": "OAuthScopeSet contains distinct RFC 6749 scope tokens.",
+                    "items": {
+                      "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  },
+                  "description": "ScopeImplications declares issuer-defined scope hierarchy, without prefix inference.",
+                  "maxProperties": 256,
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "toolResultClients": {
+                  "description": "ToolResultClients lists client releases verified to support tool-result challenges.\nUnknown or missing client information falls back to HTTP 403 in auto mode.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "ScopeClientProfile selects refusal encoding only; it never grants authorization.",
+                    "properties": {
+                      "name": {
+                        "description": "Name is the exact clientInfo.name value of a verified client release.",
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "pattern": "[^\\s\\x0b\\x85\\p{Z}]",
+                        "type": "string"
+                      },
+                      "version": {
+                        "description": "Version is the exact clientInfo.version value of a verified client release.",
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "pattern": "[^\\s\\x0b\\x85\\p{Z}]",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "version"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 64,
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "x-kubernetes-list-map-keys": [
+                    "name",
+                    "version"
+                  ],
+                  "x-kubernetes-list-type": "map"
+                },
+                "tools": {
+                  "additionalProperties": {
+                    "description": "OAuthScopeSet contains distinct RFC 6749 scope tokens.",
+                    "items": {
+                      "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  },
+                  "description": "Tools maps exact advertised tool names to all required OAuth scopes.",
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "type": "object"
+                }
+              },
+              "required": [
+                "tools"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "type": {
               "description": "Type defines the authentication type: anonymous or oidc\nWhen no authentication is required, explicitly set this to \"anonymous\"",
               "enum": [
@@ -6116,6 +6366,18 @@
             {
               "message": "authzConfig and authzConfigRef are mutually exclusive; use authzConfigRef to reference a shared MCPAuthzConfig",
               "rule": "!(has(self.authzConfig) \u0026\u0026 has(self.authzConfigRef))"
+            },
+            {
+              "message": "scope authorization requires incomingAuth.type oidc",
+              "rule": "!has(self.scopeAuthorization) || self.type == 'oidc'"
+            },
+            {
+              "message": "scope authorization requires explicit incomingAuth.oidcConfigRef.resourceUrl",
+              "rule": "!has(self.scopeAuthorization) || (has(self.oidcConfigRef) \u0026\u0026 has(self.oidcConfigRef.resourceUrl) \u0026\u0026 (self.oidcConfigRef.resourceUrl.startsWith('http://') || self.oidcConfigRef.resourceUrl.startsWith('https://')))"
+            },
+            {
+              "message": "scope authorization requires the Authorization token header",
+              "rule": "!has(self.scopeAuthorization) || !has(self.oidcConfigRef) || !has(self.oidcConfigRef.tokenHeader) || size(self.oidcConfigRef.tokenHeader) == 0 || self.oidcConfigRef.tokenHeader.matches('(?i)^authorization$')"
             }
           ]
         },
@@ -6192,7 +6454,7 @@
                 ],
                 "type": "object"
               },
-              "description": "Backends defines per-backend authentication overrides\nWorks in all modes (discovered, inline)",
+              "description": "Backends defines per-backend authentication overrides, keyed by backend name.\nWorks in all modes (discovered, inline). An externalAuthConfigRef entry wins\nover the auth the backend's workload references; a discovered entry keeps the\nworkload's own auth.",
               "type": [
                 "object",
                 "null"
@@ -6339,7 +6601,7 @@
               ]
             },
             "keyPrefix": {
-              "description": "KeyPrefix is an optional prefix for all Redis keys used by ToolHive",
+              "description": "KeyPrefix is an optional prefix for all Redis keys used by ToolHive.\n\nThe operator appends a per-resource segment \"{\u003ckind\u003e:\u003cnamespace\u003e:\u003cname\u003e}:\"\nto this prefix (default \"thv:proxy:session:\" for MCPServer and\nMCPRemoteProxy, \"thv:vmcp:session:\" for VirtualMCPServer), so replicas of\none resource share sessions while resources that exist at the same time\nnever read each other's. A prefix set here gets the segment too, so\nupgrading from a version without it changes every session key once:\nexisting sessions are reset, including while the Deployment rolls. The\nprefix must not contain '{' or '}', because the segment is the Redis\nCluster hash tag. The segment does not include the resource UID: a\nresource deleted and recreated under the same kind, namespace and name\nreaches the old sessions still inside their TTL. Clusters that share one\nRedis server must each use their own prefix or database.",
               "type": [
                 "string",
                 "null"
@@ -6501,6 +6763,22 @@
           "rule": "!(has(self.instructions) \u0026\u0026 has(self.config) \u0026\u0026 has(self.config.instructions))"
         },
         {
+          "message": "set incomingAuth.scopeAuthorization instead of config.incomingAuth.scopeAuthorization",
+          "rule": "!has(self.config) || !has(self.config.incomingAuth) || !has(self.config.incomingAuth.scopeAuthorization)"
+        },
+        {
+          "message": "scope authorization does not support optimizer or embeddingServerRef",
+          "rule": "!has(self.incomingAuth) || !has(self.incomingAuth.scopeAuthorization) || ((!has(self.config) || !has(self.config.optimizer)) \u0026\u0026 !has(self.embeddingServerRef))"
+        },
+        {
+          "message": "scope authorization does not support enabled code mode",
+          "rule": "!has(self.incomingAuth) || !has(self.incomingAuth.scopeAuthorization) || !has(self.config) || !has(self.config.codeMode) || !has(self.config.codeMode.enabled) || !self.config.codeMode.enabled"
+        },
+        {
+          "message": "scope authorization does not support composite tools or compositeToolRefs",
+          "rule": "!has(self.incomingAuth) || !has(self.incomingAuth.scopeAuthorization) || !has(self.config) || ((!has(self.config.compositeTools) || size(self.config.compositeTools) == 0) \u0026\u0026 (!has(self.config.compositeToolRefs) || size(self.config.compositeToolRefs) == 0))"
+        },
+        {
           "message": "authServerUpstreamFilter requires authServerConfig to be set",
           "rule": "!has(self.authServerUpstreamFilter) || has(self.authServerConfig)"
         },
@@ -6604,7 +6882,7 @@
             "description": "DiscoveredBackend represents a backend server discovered by vMCP runtime.\nThis type is shared with the Kubernetes operator CRD (VirtualMCPServer.Status.DiscoveredBackends).",
             "properties": {
               "authConfigRef": {
-                "description": "AuthConfigRef is the name of the discovered MCPExternalAuthConfig (if any)",
+                "description": "AuthConfigRef is the name of the MCPExternalAuthConfig the backend's\nworkload references, when that is the auth in use. It is empty when\noutgoingAuth config (a backends entry or the default) supplies the auth.",
                 "type": [
                   "string",
                   "null"
@@ -6822,7 +7100,7 @@
                 "description": "DiscoveredBackend represents a backend server discovered by vMCP runtime.\nThis type is shared with the Kubernetes operator CRD (VirtualMCPServer.Status.DiscoveredBackends).",
                 "properties": {
                   "authConfigRef": {
-                    "description": "AuthConfigRef is the name of the discovered MCPExternalAuthConfig (if any)",
+                    "description": "AuthConfigRef is the name of the MCPExternalAuthConfig the backend's\nworkload references, when that is the auth in use. It is empty when\noutgoingAuth config (a backends entry or the default) supplies the auth.",
                     "type": [
                       "string",
                       "null"
