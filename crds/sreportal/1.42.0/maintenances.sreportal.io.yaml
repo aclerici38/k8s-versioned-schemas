@@ -1,40 +1,43 @@
 ---
-# Source: sreportal/templates/release-crd.yaml
+# Source: sreportal/templates/maintenance-crd.yaml
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: releases.sreportal.io
+  name: maintenances.sreportal.io
   annotations:
     controller-gen.kubebuilder.io/version: v0.20.0
   labels:
-    helm.sh/chart: sreportal-1.39.1
+    helm.sh/chart: sreportal-1.42.0
     app.kubernetes.io/name: sreportal
     app.kubernetes.io/instance: sreportal
-    app.kubernetes.io/version: "1.39.1"
+    app.kubernetes.io/version: "1.42.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   group: sreportal.io
   names:
-    kind: Release
-    listKind: ReleaseList
-    plural: releases
-    singular: release
+    kind: Maintenance
+    listKind: MaintenanceList
+    plural: maintenances
+    singular: maintenance
   scope: Namespaced
   versions:
     - additionalPrinterColumns:
         - jsonPath: .spec.portalRef
           name: Portal
           type: string
-        - jsonPath: .status.entryCount
-          name: Entries
-          type: integer
-        - jsonPath: .metadata.creationTimestamp
-          name: Age
+        - jsonPath: .status.phase
+          name: Phase
+          type: string
+        - jsonPath: .spec.scheduledStart
+          name: Start
+          type: date
+        - jsonPath: .spec.scheduledEnd
+          name: End
           type: date
       name: v1alpha1
       schema:
         openAPIV3Schema:
-          description: Release is the Schema for the releases API
+          description: Maintenance is the Schema for the maintenances API
           properties:
             apiVersion:
               description: |-
@@ -54,58 +57,53 @@ spec:
             metadata:
               type: object
             spec:
-              description: spec defines the desired state of Release
+              description: spec defines the desired state of Maintenance
               properties:
-                entries:
-                  description: entries is the list of release events for this day
+                affectedStatus:
+                  default: maintenance
+                  description: affectedStatus is the status applied to affected components during in_progress phase
+                  enum:
+                    - maintenance
+                    - degraded
+                    - partial_outage
+                    - major_outage
+                  type: string
+                components:
+                  description: components is the list of Component metadata.name values affected by this maintenance
                   items:
-                    description: ReleaseEntry represents a single release event
-                    properties:
-                      author:
-                        description: author is the author of the release
-                        type: string
-                      date:
-                        description: date is the timestamp of the release
-                        format: date-time
-                        type: string
-                      link:
-                        description: link is the link to the release
-                        type: string
-                      message:
-                        description: message is the message of the release
-                        type: string
-                      origin:
-                        description: origin identifies where the release came from (e.g., "ci/cd", "manual", service name)
-                        minLength: 1
-                        type: string
-                      type:
-                        description: type is the kind of release (e.g., "deployment", "rollback", "hotfix")
-                        minLength: 1
-                        type: string
-                      version:
-                        description: version is the version string of the release
-                        type: string
-                    required:
-                      - author
-                      - date
-                      - link
-                      - message
-                      - origin
-                      - type
-                    type: object
+                    type: string
                   type: array
+                description:
+                  description: description is a longer explanation (markdown supported in the UI)
+                  type: string
                 portalRef:
-                  description: portalRef is the name of the Portal this release is linked to
+                  description: portalRef is the name of the Portal this maintenance is linked to
+                  minLength: 1
+                  type: string
+                scheduledEnd:
+                  description: scheduledEnd is the planned end time of the maintenance window
+                  format: date-time
+                  type: string
+                scheduledStart:
+                  description: scheduledStart is the planned start time of the maintenance window
+                  format: date-time
+                  type: string
+                title:
+                  description: title is the headline displayed on the status page
                   minLength: 1
                   type: string
               required:
+                - affectedStatus
                 - portalRef
+                - scheduledEnd
+                - scheduledStart
+                - title
               type: object
             status:
-              description: status defines the observed state of Release
+              description: status defines the observed state of Maintenance
               properties:
                 conditions:
-                  description: conditions represent the current state of the Release resource.
+                  description: conditions represent the current state of the Maintenance resource.
                   items:
                     description: Condition contains details for one aspect of the current state of this API Resource.
                     properties:
@@ -163,9 +161,13 @@ spec:
                   x-kubernetes-list-map-keys:
                     - type
                   x-kubernetes-list-type: map
-                entryCount:
-                  description: entryCount is the number of release entries in this CR
-                  type: integer
+                phase:
+                  description: phase is the lifecycle phase computed by the controller (upcoming, in_progress, completed)
+                  enum:
+                    - upcoming
+                    - in_progress
+                    - completed
+                  type: string
               type: object
           required:
             - spec
