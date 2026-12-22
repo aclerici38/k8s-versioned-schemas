@@ -1,40 +1,45 @@
 ---
-# Source: sreportal/templates/release-crd.yaml
+# Source: sreportal/templates/networkflowdiscovery-crd.yaml
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: releases.sreportal.io
+  name: networkflowdiscoveries.sreportal.io
   annotations:
     controller-gen.kubebuilder.io/version: v0.20.0
   labels:
-    helm.sh/chart: sreportal-1.40.0
+    helm.sh/chart: sreportal-1.43.0
     app.kubernetes.io/name: sreportal
     app.kubernetes.io/instance: sreportal
-    app.kubernetes.io/version: "1.40.0"
+    app.kubernetes.io/version: "1.43.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   group: sreportal.io
   names:
-    kind: Release
-    listKind: ReleaseList
-    plural: releases
-    singular: release
+    kind: NetworkFlowDiscovery
+    listKind: NetworkFlowDiscoveryList
+    plural: networkflowdiscoveries
+    singular: networkflowdiscovery
   scope: Namespaced
   versions:
     - additionalPrinterColumns:
         - jsonPath: .spec.portalRef
           name: Portal
           type: string
-        - jsonPath: .status.entryCount
-          name: Entries
+        - jsonPath: .status.nodeCount
+          name: Nodes
           type: integer
-        - jsonPath: .metadata.creationTimestamp
-          name: Age
+        - jsonPath: .status.edgeCount
+          name: Edges
+          type: integer
+        - jsonPath: .status.lastReconcileTime
+          name: Last Reconcile
           type: date
       name: v1alpha1
       schema:
         openAPIV3Schema:
-          description: Release is the Schema for the releases API
+          description: |-
+            NetworkFlowDiscovery is the Schema for the networkflowdiscoveries API.
+            It discovers network flows from Kubernetes NetworkPolicies and FQDNNetworkPolicies.
           properties:
             apiVersion:
               description: |-
@@ -54,58 +59,33 @@ spec:
             metadata:
               type: object
             spec:
-              description: spec defines the desired state of Release
+              description: spec defines the desired state of NetworkFlowDiscovery
               properties:
-                entries:
-                  description: entries is the list of release events for this day
+                isRemote:
+                  description: |-
+                    isRemote indicates that the corresponding portal is remote and the operator
+                    should fetch network flows from the remote portal Connect API instead of
+                    scanning local Kubernetes NetworkPolicies.
+                  type: boolean
+                namespaces:
+                  description: |-
+                    namespaces is an optional list of namespaces to scan.
+                    When empty, all namespaces are scanned.
                   items:
-                    description: ReleaseEntry represents a single release event
-                    properties:
-                      author:
-                        description: author is the author of the release
-                        type: string
-                      date:
-                        description: date is the timestamp of the release
-                        format: date-time
-                        type: string
-                      link:
-                        description: link is the link to the release
-                        type: string
-                      message:
-                        description: message is the message of the release
-                        type: string
-                      origin:
-                        description: origin identifies where the release came from (e.g., "ci/cd", "manual", service name)
-                        minLength: 1
-                        type: string
-                      type:
-                        description: type is the kind of release (e.g., "deployment", "rollback", "hotfix")
-                        minLength: 1
-                        type: string
-                      version:
-                        description: version is the version string of the release
-                        type: string
-                    required:
-                      - author
-                      - date
-                      - link
-                      - message
-                      - origin
-                      - type
-                    type: object
+                    type: string
                   type: array
                 portalRef:
-                  description: portalRef is the name of the Portal this release is linked to
+                  description: portalRef is the name of the Portal this resource is linked to
                   minLength: 1
                   type: string
               required:
                 - portalRef
               type: object
             status:
-              description: status defines the observed state of Release
+              description: status defines the observed state of NetworkFlowDiscovery
               properties:
                 conditions:
-                  description: conditions represent the current state of the Release resource.
+                  description: conditions represent the current state of the resource.
                   items:
                     description: Condition contains details for one aspect of the current state of this API Resource.
                     properties:
@@ -163,8 +143,15 @@ spec:
                   x-kubernetes-list-map-keys:
                     - type
                   x-kubernetes-list-type: map
-                entryCount:
-                  description: entryCount is the number of release entries in this CR
+                edgeCount:
+                  description: edgeCount is the number of discovered edges
+                  type: integer
+                lastReconcileTime:
+                  description: lastReconcileTime is the timestamp of the last reconciliation
+                  format: date-time
+                  type: string
+                nodeCount:
+                  description: nodeCount is the number of discovered nodes
                   type: integer
               type: object
           required:
