@@ -186,6 +186,13 @@
             "additionalProperties": false,
             "description": "RouterBackend is one candidate destination for routed requests.\nExactly one of InferenceServiceRef or External must be set, except on a\nrouter with spec.backendSelector: there an entry with neither overrides the\nfields it sets on the selected backend of the same Name.",
             "properties": {
+              "backendModelID": {
+                "description": "BackendModelID is the identifier the router writes into the request\nbody's \"model\" field before dispatching to this backend. When set it\noverrides the identifier the controller resolves from the\nInferenceService (the runtime's served name, else the InferenceService\nname), so several backends can share one multi-model InferenceService\nand select a different model inside it. It is not published on\n/v1/models, which keeps publishing DisplayName, else Name. The Proxy\ndata plane applies it; the Gateway and AgentGateway data planes refuse\nit, and so does external, which names its upstream model in\nexternal.model.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "balancing": {
                 "additionalProperties": false,
                 "description": "Balancing places requests across this backend's pods by load and keeps\na session on its pod until it runs hot. Requires resolution: endpoint.\nUnset keeps round-robin.\nApplies to the Proxy data plane only; ignored by the Gateway and\nAgentGateway data planes.",
@@ -595,6 +602,10 @@
               {
                 "message": "balancing requires an endpoint-resolution backend and no external provider",
                 "rule": "!has(self.balancing) || (!has(self.external) \u0026\u0026 has(self.resolution) \u0026\u0026 self.resolution == 'endpoint')"
+              },
+              {
+                "message": "backendModelID and external are mutually exclusive: an external backend names its upstream model in external.model",
+                "rule": "!has(self.backendModelID) || !has(self.external)"
               }
             ]
           },
@@ -625,7 +636,7 @@
         },
         "defaultRouteStrategy": {
           "default": "Static",
-          "description": "DefaultRouteStrategy decides what happens when no rule matches.\n\"Static\" (default) routes to DefaultRoute. \"BackendNameMatch\" first\ntries to match the request's model to a backend Name, falling back to\nDefaultRoute only if none matches. BackendNameMatch makes every backend,\nincluding cloud-tier ones, directly addressable by name; sensitive-data\nprotection still relies on a matching failClosed rule, which is evaluated\nfirst and therefore continues to gate before any name match.",
+          "description": "DefaultRouteStrategy decides what happens when no rule matches.\n\"Static\" (default) routes to DefaultRoute. \"BackendNameMatch\" first\ntries to match the request's model to a backend's published id\n(DisplayName, else Name), falling back to\nDefaultRoute only if none matches. BackendNameMatch makes every backend,\nincluding cloud-tier ones, directly addressable by name; sensitive-data\nprotection still relies on a matching failClosed rule, which is evaluated\nfirst and therefore continues to gate before any name match.",
           "enum": [
             "Static",
             "BackendNameMatch"
@@ -641,7 +652,7 @@
           "properties": {
             "apiKeySecretRef": {
               "additionalProperties": false,
-              "description": "APIKeySecretRef names a Secret key holding the API key callers must\npresent as \"Authorization: Bearer \u003ckey\u003e\". vLLM reads it as VLLM_API_KEY;\nSGLang's launcher writes LLMKUBE_API_KEY to a private, memory-backed\nconfig file and unsets the variable before starting SGLang. kubectl exec\nsessions still receive LLMKUBE_API_KEY from the container's Secret reference.\nThe key stays out of the pod spec and OS process arguments, but SGLang may still print\napi_key in its startup log (verified on v0.5.19). Treat pod logs and any\ndownstream log storage as credentials until upstream redacts api_key\nand admin_api_key. vLLM does not have this command-line/log exposure.\nBoth runtimes leave /health and /metrics open, so probes keep working.\nSupported for runtime vllm and sglang. A key change takes effect when the\npods restart. An --api-key already in extraArgs wins; LLMKube then adds\nnothing. Cannot be combined with gateway.enabled: the gateway does not\nforward the key. Not supported on ModelRouter.",
+              "description": "APIKeySecretRef names a Secret key holding the API key callers must\npresent as \"Authorization: Bearer \u003ckey\u003e\". vLLM reads it as VLLM_API_KEY;\nDlúth reads it as DLUTH_API_KEY; SGLang's launcher writes LLMKUBE_API_KEY\nto a private, memory-backed config file and unsets the variable before\nstarting SGLang. kubectl exec sessions still receive the variable from the\ncontainer's Secret reference.\nThe key stays out of the pod spec and OS process arguments, but SGLang may still print\napi_key in its startup log (verified on v0.5.19). Treat pod logs and any\ndownstream log storage as credentials until upstream redacts api_key\nand admin_api_key. vLLM does not have this command-line/log exposure.\nAll three runtimes leave /health and /metrics open, so probes keep working\n(Dlúth also leaves /idle open).\nSupported for runtime vllm, sglang and dluth. A key change takes effect when the\npods restart. An --api-key already in extraArgs wins for the runtimes that\ntake the flag; LLMKube then adds nothing. Dlúth takes no command-line key:\nit reads only DLUTH_API_KEY, so an --api-key in extraArgs would be an\nunknown-argument error there. Cannot be combined with gateway.enabled: the\ngateway does not forward the key. Not supported on ModelRouter.",
               "properties": {
                 "key": {
                   "description": "The key of the secret to select from.  Must be a valid secret key.",
@@ -2593,7 +2604,7 @@
                   },
                   "poolActivation": {
                     "default": "Wait",
-                    "description": "PoolActivation decides what the proxy does when a backend in\nBackends is a ModelPool member that is not resident and the resident\nmember is busy. \"Wait\" (default) holds the request open until the\nincumbent drains and the target loads, bounded by the pool's\nswapBudget. \"IfIdle\" only starts a swap when the incumbent is idle;\nwhile it is busy the pooled backend is skipped immediately and the\nrequest falls through to the next entry in Backends, so a rule such\nas [preferred-model, resident-model] serves on whichever is warm\ninstead of queueing behind in-flight work. Non-pooled backends and\nsame-model requests are unaffected.",
+                    "description": "PoolActivation decides what the proxy does when a backend in\nBackends is a ModelPool member that is not resident and the resident\nmember is busy. \"Wait\" (default) holds the request open until the\nincumbent drains and the target loads, bounded by the pool's\nswapBudget. Against an idle incumbent, both modes first wait out the\npool's swapDelay before swapping. \"IfIdle\" only starts a swap when the\nincumbent is idle; while it is busy the pooled backend is skipped\nimmediately and the request falls through to the next entry in Backends, so a rule such\nas [preferred-model, resident-model] serves on whichever is warm\ninstead of queueing behind in-flight work. Non-pooled backends and\nsame-model requests are unaffected.",
                     "enum": [
                       "Wait",
                       "IfIdle"

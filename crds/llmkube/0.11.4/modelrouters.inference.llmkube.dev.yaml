@@ -238,6 +238,19 @@ spec:
                       router with spec.backendSelector: there an entry with neither overrides the
                       fields it sets on the selected backend of the same Name.
                     properties:
+                      backendModelID:
+                        description: |-
+                          BackendModelID is the identifier the router writes into the request
+                          body's "model" field before dispatching to this backend. When set it
+                          overrides the identifier the controller resolves from the
+                          InferenceService (the runtime's served name, else the InferenceService
+                          name), so several backends can share one multi-model InferenceService
+                          and select a different model inside it. It is not published on
+                          /v1/models, which keeps publishing DisplayName, else Name. The Proxy
+                          data plane applies it; the Gateway and AgentGateway data planes refuse
+                          it, and so does external, which names its upstream model in
+                          external.model.
+                        type: string
                       balancing:
                         description: |-
                           Balancing places requests across this backend's pods by load and keeps
@@ -596,6 +609,8 @@ spec:
                     x-kubernetes-validations:
                       - message: balancing requires an endpoint-resolution backend and no external provider
                         rule: '!has(self.balancing) || (!has(self.external) && has(self.resolution) && self.resolution == ''endpoint'')'
+                      - message: 'backendModelID and external are mutually exclusive: an external backend names its upstream model in external.model'
+                        rule: '!has(self.backendModelID) || !has(self.external)'
                   type: array
                 dataPlane:
                   default: Proxy
@@ -635,7 +650,8 @@ spec:
                   description: |-
                     DefaultRouteStrategy decides what happens when no rule matches.
                     "Static" (default) routes to DefaultRoute. "BackendNameMatch" first
-                    tries to match the request's model to a backend Name, falling back to
+                    tries to match the request's model to a backend's published id
+                    (DisplayName, else Name), falling back to
                     DefaultRoute only if none matches. BackendNameMatch makes every backend,
                     including cloud-tier ones, directly addressable by name; sensitive-data
                     protection still relies on a matching failClosed rule, which is evaluated
@@ -653,18 +669,22 @@ spec:
                       description: |-
                         APIKeySecretRef names a Secret key holding the API key callers must
                         present as "Authorization: Bearer <key>". vLLM reads it as VLLM_API_KEY;
-                        SGLang's launcher writes LLMKUBE_API_KEY to a private, memory-backed
-                        config file and unsets the variable before starting SGLang. kubectl exec
-                        sessions still receive LLMKUBE_API_KEY from the container's Secret reference.
+                        Dlúth reads it as DLUTH_API_KEY; SGLang's launcher writes LLMKUBE_API_KEY
+                        to a private, memory-backed config file and unsets the variable before
+                        starting SGLang. kubectl exec sessions still receive the variable from the
+                        container's Secret reference.
                         The key stays out of the pod spec and OS process arguments, but SGLang may still print
                         api_key in its startup log (verified on v0.5.19). Treat pod logs and any
                         downstream log storage as credentials until upstream redacts api_key
                         and admin_api_key. vLLM does not have this command-line/log exposure.
-                        Both runtimes leave /health and /metrics open, so probes keep working.
-                        Supported for runtime vllm and sglang. A key change takes effect when the
-                        pods restart. An --api-key already in extraArgs wins; LLMKube then adds
-                        nothing. Cannot be combined with gateway.enabled: the gateway does not
-                        forward the key. Not supported on ModelRouter.
+                        All three runtimes leave /health and /metrics open, so probes keep working
+                        (Dlúth also leaves /idle open).
+                        Supported for runtime vllm, sglang and dluth. A key change takes effect when the
+                        pods restart. An --api-key already in extraArgs wins for the runtimes that
+                        take the flag; LLMKube then adds nothing. Dlúth takes no command-line key:
+                        it reads only DLUTH_API_KEY, so an --api-key in extraArgs would be an
+                        unknown-argument error there. Cannot be combined with gateway.enabled: the
+                        gateway does not forward the key. Not supported on ModelRouter.
                       properties:
                         key:
                           description: The key of the secret to select from.  Must be a valid secret key.
@@ -2513,9 +2533,10 @@ spec:
                               Backends is a ModelPool member that is not resident and the resident
                               member is busy. "Wait" (default) holds the request open until the
                               incumbent drains and the target loads, bounded by the pool's
-                              swapBudget. "IfIdle" only starts a swap when the incumbent is idle;
-                              while it is busy the pooled backend is skipped immediately and the
-                              request falls through to the next entry in Backends, so a rule such
+                              swapBudget. Against an idle incumbent, both modes first wait out the
+                              pool's swapDelay before swapping. "IfIdle" only starts a swap when the
+                              incumbent is idle; while it is busy the pooled backend is skipped
+                              immediately and the request falls through to the next entry in Backends, so a rule such
                               as [preferred-model, resident-model] serves on whichever is warm
                               instead of queueing behind in-flight work. Non-pooled backends and
                               same-model requests are unaffected.

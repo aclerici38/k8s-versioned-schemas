@@ -958,6 +958,18 @@ spec:
                   items:
                     type: string
                   type: array
+                automountServiceAccountToken:
+                  description: |-
+                    AutomountServiceAccountToken controls whether the Kubernetes API
+                    service account token is mounted into rendered inference pods. When
+                    unset, it defaults to false whenever network isolation is active
+                    (IngressOnly or Strict) so a sandboxed serving process cannot reach the
+                    Kubernetes API with the namespace's default ServiceAccount, and leaves
+                    the PodSpec field unset when isolation is Disabled so operator upgrades
+                    do not unexpectedly roll existing GPU pods. Set explicitly to false to
+                    disable token mounting independently of network isolation, or true for
+                    custom runtime images that require in-cluster Kubernetes API access.
+                  type: boolean
                 autoscaling:
                   description: |-
                     Autoscaling configures horizontal pod autoscaling for the inference service.
@@ -1144,6 +1156,89 @@ spec:
                         removes it. Defaults to true.
                       type: boolean
                   type: object
+                dluthConfig:
+                  description: |-
+                    DluthConfig holds configuration for the Dlúth runtime.
+                    Only used when Runtime is "dluth".
+                  properties:
+                    cacheMB:
+                      description: |-
+                        CacheMB is the host-memory budget in MiB for prefix snapshots, mapped to
+                        Dlúth's --cache-mb. 0 disables the cache; unset leaves Dlúth's default.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    comm:
+                      description: |-
+                        Comm selects the multi-node collective transport, mapped to Dlúth's
+                        --comm. "auto" prefers RoCE v2 RDMA and falls back to TCP, "rdma"
+                        requires it, "tcp" uses pure-Rust TCP collectives over the rendezvous
+                        address. Only meaningful with spec.multiNode; unset leaves Dlúth's
+                        default (auto).
+                      enum:
+                        - auto
+                        - rdma
+                        - tcp
+                      type: string
+                    dropPageCacheBeforeBoot:
+                      description: |-
+                        DropPageCacheBeforeBoot syncs and drops the node's page cache after the
+                        pod has staged its weights and right before the engine starts. On a GPU
+                        that shares host memory (GB10), staged weights stay in the page cache,
+                        which the engine's memory estimate does not count, so the start can be
+                        refused on a node with plenty available but little free. It adds one
+                        privileged init container (the namespace's Pod Security level must allow
+                        privileged pods), and the drop is node-wide, as with
+                        spec.multiNode.memory.dropPageCacheBeforeBoot.
+                        On a spec.multiNode service the group's spec.multiNode.memory block is
+                        the recommended owner of the drop: when both ask for it, only the
+                        group's memory-prep container is added to each member pod. When this
+                        field is the only dropper asked on a multi-node service, its container
+                        runs before the group's sysctl container.
+                      type: boolean
+                    effort:
+                      description: |-
+                        Effort is the default reasoning effort applied when a request omits
+                        reasoning_effort, mapped to Dlúth's --effort. "off" and "none" both mean
+                        no thinking; the rest are Dlúth's own scale.
+                      enum:
+                        - "off"
+                        - none
+                        - minimal
+                        - low
+                        - medium
+                        - high
+                        - xhigh
+                        - max
+                      type: string
+                    queue:
+                      description: |-
+                        Queue is the maximum number of requests that may wait before a further
+                        request is refused with a 503, mapped to Dlúth's --queue. It must be at
+                        least 1; unset leaves Dlúth's default.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    rdmaTrafficClass:
+                      description: |-
+                        RdmaTrafficClass sets the RoCE v2 IP traffic class (DSCP) as Dlúth's
+                        DLUTH_RDMA_TC environment variable, for example 106. It must fit Dlúth's
+                        u8 bound (0-255); unset leaves Dlúth's default (106). Only read when the
+                        group communicates over RDMA (--comm auto or rdma), and emitted only on
+                        spec.multiNode members: a single-node service has no group to mark, so
+                        the field is inert there.
+                      format: int32
+                      maximum: 255
+                      minimum: 0
+                      type: integer
+                    thinkingBudget:
+                      description: |-
+                        ThinkingBudget caps the tokens one reply may spend thinking, mapped to
+                        Dlúth's --thinking-budget. 0 leaves Dlúth's own default.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                  type: object
                 endpoint:
                   description: Endpoint defines the service endpoint configuration
                   properties:
@@ -1151,18 +1246,22 @@ spec:
                       description: |-
                         APIKeySecretRef names a Secret key holding the API key callers must
                         present as "Authorization: Bearer <key>". vLLM reads it as VLLM_API_KEY;
-                        SGLang's launcher writes LLMKUBE_API_KEY to a private, memory-backed
-                        config file and unsets the variable before starting SGLang. kubectl exec
-                        sessions still receive LLMKUBE_API_KEY from the container's Secret reference.
+                        Dlúth reads it as DLUTH_API_KEY; SGLang's launcher writes LLMKUBE_API_KEY
+                        to a private, memory-backed config file and unsets the variable before
+                        starting SGLang. kubectl exec sessions still receive the variable from the
+                        container's Secret reference.
                         The key stays out of the pod spec and OS process arguments, but SGLang may still print
                         api_key in its startup log (verified on v0.5.19). Treat pod logs and any
                         downstream log storage as credentials until upstream redacts api_key
                         and admin_api_key. vLLM does not have this command-line/log exposure.
-                        Both runtimes leave /health and /metrics open, so probes keep working.
-                        Supported for runtime vllm and sglang. A key change takes effect when the
-                        pods restart. An --api-key already in extraArgs wins; LLMKube then adds
-                        nothing. Cannot be combined with gateway.enabled: the gateway does not
-                        forward the key. Not supported on ModelRouter.
+                        All three runtimes leave /health and /metrics open, so probes keep working
+                        (Dlúth also leaves /idle open).
+                        Supported for runtime vllm, sglang and dluth. A key change takes effect when the
+                        pods restart. An --api-key already in extraArgs wins for the runtimes that
+                        take the flag; LLMKube then adds nothing. Dlúth takes no command-line key:
+                        it reads only DLUTH_API_KEY, so an --api-key in extraArgs would be an
+                        unknown-argument error there. Cannot be combined with gateway.enabled: the
+                        gateway does not forward the key. Not supported on ModelRouter.
                       properties:
                         key:
                           description: The key of the secret to select from.  Must be a valid secret key.
@@ -1448,7 +1547,9 @@ spec:
                     Supported by the "llamacpp", "llamacpp-router", "sglang", "tgi" and
                     "vllm" runtimes. Ignored by "generic" (which takes spec.args instead)
                     and "personaplex" — except that whenever spec.command is set, extraArgs
-                    are appended after spec.args regardless of runtime.
+                    are appended after spec.args regardless of runtime. Rejected for
+                    "radiance", which takes no command-line options besides --config: put its
+                    settings in spec.radianceConfig.config.
                     Example: ["--seed", "42", "--log-disable"]
                   items:
                     type: string
@@ -3594,10 +3695,18 @@ spec:
                     Mode selects how the model is served: "chat" (default) for
                     chat/completion, "embedding" for /v1/embeddings, "rerank" for /v1/rerank.
                     For the llamacpp runtime it auto-appends the required flags (embedding ->
-                    --embedding --pooling last; rerank -> --reranking --embedding --pooling
-                    rank); any flag already set in spec.extraArgs wins. When unset, the mode is
-                    inferred from spec.extraArgs / spec.endpoint.path. The resolved value is
-                    always reported in status.mode.
+                    --embedding; rerank -> --reranking --embedding --pooling rank); any flag
+                    already set in spec.extraArgs wins. Embedding pooling follows the GGUF's
+                    pooling_type metadata. When the Model's status.gguf.poolingType is
+                    "unspecified" (the GGUF has no pooling_type), embedding also gets
+                    --pooling last, since llama.cpp would otherwise use pooling none and
+                    /v1/embeddings would fail with "Pooling type 'none' is not OAI
+                    compatible". Set extraArgs: ["--pooling", "<value>"] to choose another
+                    value, or for a Model whose status has no poolingType because its
+                    source is one whose header the controller never reads (pvc://, oci://,
+                    a HuggingFace repo).
+                    When unset, the mode is inferred from spec.extraArgs / spec.endpoint.path.
+                    The resolved value is always reported in status.mode.
                   enum:
                     - chat
                     - embedding
@@ -3680,9 +3789,10 @@ spec:
                         prefetch has succeeded for the Model's current spec; meanwhile it
                         reports ModelPrefetched=False with reason WaitingForPrefetch (or
                         PrefetchFailed, with the live workload left as it was). Once staged, the
-                        serving pods mount the claim read-only with no downloader init
-                        container, and fail with PrefetchedFilesMissing rather than download on
-                        the serving node if a staged file is absent. Progress is reported per
+                        serving pods mount the weights at /models read-only with no downloader
+                        init container, and fail with PrefetchedFilesMissing rather than download
+                        on the serving node if a staged file is absent. The claim itself is
+                        writable only where the runtime cache is applied. Progress is reported per
                         claim in the Model's status.prefetch.
 
                         On a Model, it is equivalent to spec.prefetch: either field makes the
@@ -3697,8 +3807,136 @@ spec:
                         the operator does not stage, a spec.speculativeDecoding.draftModelRef or a
                         spec.vllmConfig.speculative.model, a multiNode member with its own
                         modelCache.claimName, or a source the downloader does not stage ahead
-                        of time (s3://).
+                        of time (a bare Hugging Face repo ID without spec.files).
                       type: boolean
+                    runtimeCache:
+                      description: |-
+                        RuntimeCache keeps the runtime's compile and autotune caches on the
+                        cache claim this service mounts, or on a claim of its own with storage,
+                        under a per-service directory that no other service can reach. See
+                        RuntimeCacheSpec for the paths it covers, the variables that relocate
+                        them, and the cases where it is ignored.
+                      properties:
+                        enabled:
+                          description: |-
+                            Enabled keeps the runtime's compile and autotune caches on the model
+                            cache claim, or on a claim of their own with storage, so a restarted or
+                            rescheduled Pod skips the kernel builds and autotuning it would
+                            otherwise repeat.
+
+                            The serving Pod mounts the claim's
+                            _runtime-cache/<namespace>/<name> directory, read-write, at
+                            /runtime-cache (or at mountPath when one is set), and points the
+                            runtime's caches into it with the
+                            runtime's own environment variables: vLLM's VLLM_CACHE_ROOT,
+                            TRITON_CACHE_DIR, TILELANG_CACHE_DIR, TORCHINDUCTOR_CACHE_DIR and
+                            FLASHINFER_WORKSPACE_BASE, or SGLang's SGLANG_CACHE_DIR. The directory
+                            is per InferenceService and is never shared: these caches hold compiled
+                            shared objects the runtime loads.
+
+                            A spec.env entry naming one of those variables wins, and a volume in
+                            extraVolumeMounts mounted exactly at one of the runtimes' default cache
+                            paths takes that cache over; a volume at the mount root itself means the
+                            operator adds nothing.
+
+                            Without storage it is emitted only where the serving Pod mounts a
+                            writable cache claim and the runtime implements a cache (vLLM and
+                            SGLang) or mountPath opts a runtime without a built-in list in.
+                            Everywhere else the field is reported as ignored with a
+                            RuntimeCacheUnsupported warning event, a claim with no writable access
+                            mode with a RuntimeCacheClaimReadOnly one, and a prefetched service
+                            whose own podSecurityContext.fsGroup is set to a value other than the
+                            operator's group, or to any value when the operator sets no fsGroup
+                            (--default-fsgroup=0), with a RuntimeCacheFSGroupMismatch one; with
+                            --model-cache-prep=never a Pod that gets no fsGroup (a
+                            podSecurityContext without one, or none and --default-fsgroup=0) is
+                            declined with a RuntimeCacheNeedsPrepare event. It cannot carry
+                            enabled: true beside persistence Ephemeral, which leaves no claim to
+                            keep a cache on, unless storage gives the cache a claim of its own. On
+                            the model cache claim the operator never deletes the directory, and it
+                            counts against the claim's size alongside the weights.
+                          type: boolean
+                        mountPath:
+                          description: |-
+                            MountPath is where the serving Pod mounts the per-service cache
+                            directory. It defaults to /runtime-cache (#2636).
+
+                            vLLM and SGLang do not need it: the operator knows their cache
+                            variables and points them under its own root. Set it to relocate those
+                            caches under a path of your choosing; the variables then name paths
+                            under MountPath.
+
+                            It is also how a runtime with no built-in list of cache variables opts
+                            in — a generic image keeping its home directory on the claim, a KV
+                            cache save path, a disk conversation cache. The operator then mounts
+                            and creates the directory but injects no variables, because it cannot
+                            know which ones the image reads: point the runtime at MountPath with
+                            spec.env or the image's own configuration. Without a mountPath such a
+                            runtime is still declined with a RuntimeCacheUnsupported warning event.
+
+                            The path must be a clean absolute path: no empty, . or .. segments
+                            and no trailing slash, so what admission checks is what the Pod
+                            mounts. Control characters have no place in a mount path. It must
+                            not be /, and not /models or anything under it: that is the read-only
+                            weights mount. The reconciler additionally declines
+                            a path that names, after cleaning, or lands under a directory the
+                            Pod owns: /dev (device nodes), /proc, /sys, /run (including the
+                            shared-memory and endpoint-key mounts), and /draft (the draft-model
+                            remount). A runtime that stages no model by itself — generic, TGI,
+                            PersonaPlex — needs spec.stageModel: true, or the Pod mounts no claim.
+                            As with the default, the directory stays per service,
+                            and a volume in extraVolumeMounts mounted exactly at MountPath takes
+                            the feature over.
+                          maxLength: 4096
+                          type: string
+                          x-kubernetes-validations:
+                            - message: 'mountPath must be a clean absolute path without empty, . or .. segments, control characters, or a trailing slash, and it cannot be /, /dev/shm, /models or anything under /models: a dirty path would mount somewhere other than what admission checked, and those paths hide the Pod filesystem, the operator''s shared-memory mount, or the read-only weights mount'
+                              rule: self.matches('^/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*)(/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*))*$') && self != '/' && self != '/dev/shm' && self != '/models' && !self.startsWith('/models/')
+                        storage:
+                          description: |-
+                            Storage keeps the per-service directory on a claim of its own instead
+                            of the model cache claim (#2635), so a full runtime cache cannot block
+                            the weights and the weights cannot block the cache. The operator
+                            creates the ReadWriteOnce PersistentVolumeClaim <name>-runtime-cache,
+                            owned by the InferenceService and deleted with it. The claim does not
+                            depend on how the weights are stored, so the declines that come from
+                            the model cache claim do not apply (see docs/MODEL-CACHE.md).
+
+                            A ReadWriteOnce claim serves one Pod, so a service that can run more
+                            than one (replicas above 1, autoscaling.maxReplicas above 1, or
+                            multiNode) is declined with a RuntimeCacheUnsupported warning event.
+                            Supported on the InferenceService only; a Model rejects it.
+                          properties:
+                            size:
+                              description: |-
+                                Size is the storage request of the <name>-runtime-cache claim. When the
+                                claim already exists with a smaller request, the operator raises it
+                                once the claim is Bound and the StorageClass expands the volume if its
+                                allowVolumeExpansion is true; a rejected request surfaces as a
+                                RuntimeCacheResizeRejected warning while the service keeps the claim
+                                as it is. A smaller size never shrinks the claim.
+                              maxLength: 64
+                              minLength: 1
+                              type: string
+                              x-kubernetes-validations:
+                                - message: size must be a positive Kubernetes quantity
+                                  rule: isQuantity(self) && quantity(self).isGreaterThan(quantity('0'))
+                            storageClassName:
+                              description: |-
+                                StorageClassName is the class of the claim the operator creates. An
+                                empty value uses the cluster default; the operator's
+                                --model-cache-storage-class does not apply. The class of an existing
+                                claim is never changed.
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                          type: object
+                          x-kubernetes-validations:
+                            - message: size is required
+                              rule: has(self.size)
+                      required:
+                        - enabled
+                      type: object
                     size:
                       description: |-
                         Size overrides the operator's --model-cache-size flag (100Gi when the
@@ -3762,6 +4000,8 @@ spec:
                       rule: '!(has(self.persistence) && self.persistence == ''Ephemeral'' && has(self.size))'
                     - message: 'prefetch cannot be set when persistence is Ephemeral: there is no cache volume to stage into'
                       rule: '!(has(self.persistence) && self.persistence == ''Ephemeral'' && has(self.prefetch) && self.prefetch)'
+                    - message: 'runtimeCache cannot be enabled when persistence is Ephemeral without runtimeCache.storage: the weights land in an emptyDir and no claim survives to keep the runtime''s compiled kernels on'
+                      rule: '!(has(self.persistence) && self.persistence == ''Ephemeral'' && has(self.runtimeCache) && self.runtimeCache.enabled && !has(self.runtimeCache.storage))'
                 modelRef:
                   description: ModelRef references the Model CR that contains the model to serve
                   type: string
@@ -3788,8 +4028,9 @@ spec:
                   properties:
                     ibGIDIndex:
                       description: |-
-                        IBGIDIndex sets NCCL_IB_GID_INDEX for every member (3 is RoCE v2 on the
-                        ConnectX-7 parts we run). Unset leaves NCCL's default.
+                        IBGIDIndex sets the RoCE v2 GID table index for every member (3 is RoCE
+                        v2 on the ConnectX-7 parts we run): NCCL_IB_GID_INDEX for vLLM,
+                        DLUTH_RDMA_GID_INDEX for dluth. Unset leaves the runtime's default.
                       format: int32
                       minimum: 0
                       type: integer
@@ -3804,18 +4045,21 @@ spec:
                               address:
                                 description: |-
                                   Address is the member's IP on the fabric. Rank 0's address is the
-                                  rendezvous address every other rank dials; for other ranks it seeds the
-                                  runtime's own host IP (vLLM: VLLM_HOST_IP). Optional on ranks >= 1.
+                                  rendezvous address every other rank dials (dluth: --master-addr); for
+                                  other ranks it seeds the runtime's own host IP (vLLM: VLLM_HOST_IP).
+                                  Optional on ranks >= 1.
                                 type: string
                               ibHCA:
                                 description: |-
-                                  IBHCA is the RDMA device NCCL may use (NCCL_IB_HCA). An exact device
-                                  name (rocep1s0f0) or a prefix (mlx5). Unset lets NCCL enumerate.
+                                  IBHCA is the RDMA device the runtime may use (NCCL_IB_HCA for vLLM,
+                                  DLUTH_RDMA_DEVS for dluth). An exact device name (rocep1s0f0) or a
+                                  prefix (mlx5). Unset lets the runtime enumerate.
                                 type: string
                               socketInterface:
                                 description: |-
                                   SocketInterface is the NIC that carries the bootstrap traffic
-                                  (NCCL_SOCKET_IFNAME, GLOO_SOCKET_IFNAME, TP_SOCKET_IFNAME).
+                                  (NCCL_SOCKET_IFNAME, GLOO_SOCKET_IFNAME, TP_SOCKET_IFNAME). Dlúth reads
+                                  no socket-interface setting and ignores it.
                                 type: string
                             type: object
                           modelCache:
@@ -3842,14 +4086,56 @@ spec:
                       type: array
                     memory:
                       description: |-
-                        Memory prepares each member node's memory right before the member's
-                        runtime starts. Unset adds nothing to the member pods.
+                        Memory looks after each member node's memory: it can prepare it right
+                        before the member's runtime starts (a page-cache drop and vm sysctls)
+                        and watch it for as long as the member runs (a sidecar that flushes the
+                        page cache and can suspend the group). Unset adds nothing to the member
+                        pods.
                       properties:
                         dropPageCacheBeforeBoot:
                           description: |-
                             DropPageCacheBeforeBoot syncs and drops the node's page cache after the
                             member has staged its weights and before its runtime container starts.
                           type: boolean
+                        flushBelowMemFree:
+                          description: |-
+                            FlushBelowMemFree drops the node's page cache while the member runs
+                            whenever MemFree falls below it and there is page cache to drop (more
+                            than 512Mi of Cached that is not Shmem), with at least 5 seconds between
+                            two drops.
+                            Page cache that regrows while serving (row reads from weights on disk)
+                            is the memory a unified-memory GPU then cannot allocate. Setting it, or
+                            SuspendBelowMemFree, adds a privileged sidecar, multinode-memory-guard,
+                            to every member pod.
+                            A quantity of at least 1Mi, e.g. "4Gi". Omit the field to turn the
+                            flusher off: the API server rejects "0" and anything under 1Mi.
+                          maxLength: 32
+                          pattern: ^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$
+                          type: string
+                          x-kubernetes-validations:
+                            - message: flushBelowMemFree must be a quantity of at least 1Mi; omit it to turn the flusher off
+                              rule: isQuantity(self) && quantity(self).compareTo(quantity('1Mi')) >= 0
+                        suspendBelowMemFree:
+                          description: |-
+                            SuspendBelowMemFree suspends the group once when a member's MemFree
+                            stays below it for 10 seconds, even after a last page-cache drop: the
+                            operator sets spec.suspend to true and records a Warning event, so the
+                            members are deleted cleanly instead of starving the GPU allocator.
+                            Setting spec.suspend back to false starts the group again and re-arms
+                            the guard. The guard is armed from the moment every member's runtime
+                            container is running, so it also watches the weight load. Set it well
+                            above the kernel's high watermark: a node with nothing left to reclaim
+                            stalls near that mark, and a lower floor fires too late.
+                            A floor above what the node can ever have free suspends the group
+                            shortly after every start.
+                            A quantity of at least 1Mi, e.g. "8Gi". Omit the field to turn the
+                            guard off: the API server rejects "0" and anything under 1Mi.
+                          maxLength: 32
+                          pattern: ^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$
+                          type: string
+                          x-kubernetes-validations:
+                            - message: suspendBelowMemFree must be a quantity of at least 1Mi; omit it to turn the guard off
+                              rule: isQuantity(self) && quantity(self).compareTo(quantity('1Mi')) >= 0
                         sysctls:
                           additionalProperties:
                             description: |-
@@ -3874,11 +4160,13 @@ spec:
                       description: |-
                         RDMAResource is an extended resource name advertised by an RDMA device
                         plugin (e.g. rdma/rdma_shared_device_a). When set, every member requests
-                        one and gets CAP_IPC_LOCK, which NCCL needs to pin registered memory.
+                        one and gets CAP_IPC_LOCK, which the runtime's RDMA stack needs to pin
+                        registered memory (NCCL for vLLM, libibverbs for dluth).
                       type: string
                     rendezvousPort:
                       description: |-
-                        RendezvousPort is the port rank 0 listens on for torch.distributed.
+                        RendezvousPort is the port rank 0 listens on for the group's rendezvous
+                        (torch.distributed for vLLM, the TCP bootstrap for dluth).
                         Defaults to 29500.
                       format: int32
                       maximum: 65535
@@ -3890,6 +4178,348 @@ spec:
                   x-kubernetes-validations:
                     - message: 'members[0].fabric.address is required: it is the rendezvous address every other rank dials'
                       rule: has(self.members[0].fabric) && has(self.members[0].fabric.address) && self.members[0].fabric.address.size() > 0
+                networkIsolation:
+                  description: |-
+                    NetworkIsolation controls the controller-managed NetworkPolicy for this
+                    InferenceService (and its Metal relay pod when in relay mode). When
+                    omitted, the operator's fleet default (--network-isolation-default-mode,
+                    default Disabled) applies. A cluster operator can also set a minimum
+                    mode floor (--network-isolation-min-mode) or disallow per-service peer
+                    overrides (--network-isolation-allow-service-overrides=false) so tenant
+                    specs cannot weaken cluster-wide sandboxing.
+                  properties:
+                    additionalEgress:
+                      description: |-
+                        AdditionalEgress appends extra egress rules in Strict mode (for example
+                        telemetry collectors or internal tool endpoints). Ignored when the
+                        operator disables per-service overrides or when the resolved mode is not
+                        Strict.
+                      items:
+                        description: |-
+                          NetworkPolicyEgressRule describes a particular set of traffic that is allowed out of pods
+                          matched by a NetworkPolicySpec's podSelector. The traffic must match both ports and to.
+                          This type is beta-level in 1.8
+                        properties:
+                          ports:
+                            description: |-
+                              ports is a list of destination ports for outgoing traffic.
+                              Each item in this list is combined using a logical OR. If this field is
+                              empty or missing, this rule matches all ports (traffic not restricted by port).
+                              If this field is present and contains at least one item, then this rule allows
+                              traffic only if the traffic matches at least one port in the list.
+                            items:
+                              description: NetworkPolicyPort describes a port to allow traffic on
+                              properties:
+                                endPort:
+                                  description: |-
+                                    endPort indicates that the range of ports from port to endPort if set, inclusive,
+                                    should be allowed by the policy. This field cannot be defined if the port field
+                                    is not defined or if the port field is defined as a named (string) port.
+                                    The endPort must be equal or greater than port.
+                                  format: int32
+                                  type: integer
+                                port:
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  description: |-
+                                    port represents the port on the given protocol. This can either be a numerical or named
+                                    port on a pod. If this field is not provided, this matches all port names and
+                                    numbers.
+                                    If present, only traffic on the specified protocol AND port will be matched.
+                                  x-kubernetes-int-or-string: true
+                                protocol:
+                                  description: |-
+                                    protocol represents the protocol (TCP, UDP, or SCTP) which traffic must match.
+                                    If not specified, this field defaults to TCP.
+                                  type: string
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          to:
+                            description: |-
+                              to is a list of destinations for outgoing traffic of pods selected for this rule.
+                              Items in this list are combined using a logical OR operation. If this field is
+                              empty or missing, this rule matches all destinations (traffic not restricted by
+                              destination). If this field is present and contains at least one item, this rule
+                              allows traffic only if the traffic matches at least one item in the to list.
+                            items:
+                              description: |-
+                                NetworkPolicyPeer describes a peer to allow traffic to/from. Only certain combinations of
+                                fields are allowed
+                              properties:
+                                ipBlock:
+                                  description: |-
+                                    ipBlock defines policy on a particular IPBlock. If this field is set then
+                                    neither of the other fields can be.
+                                  properties:
+                                    cidr:
+                                      description: |-
+                                        cidr is a string representing the IPBlock
+                                        Valid examples are "192.168.1.0/24" or "2001:db8::/64"
+                                      type: string
+                                    except:
+                                      description: |-
+                                        except is a slice of CIDRs that should not be included within an IPBlock
+                                        Valid examples are "192.168.1.0/24" or "2001:db8::/64"
+                                        Except values will be rejected if they are outside the cidr range
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                    - cidr
+                                  type: object
+                                namespaceSelector:
+                                  description: |-
+                                    namespaceSelector selects namespaces using cluster-scoped labels. This field follows
+                                    standard label selector semantics; if present but empty, it selects all namespaces.
+
+                                    If podSelector is also set, then the NetworkPolicyPeer as a whole selects
+                                    the pods matching podSelector in the namespaces selected by namespaceSelector.
+                                    Otherwise it selects all pods in the namespaces selected by namespaceSelector.
+                                  properties:
+                                    matchExpressions:
+                                      description: matchExpressions is a list of label selector requirements. The requirements are ANDed.
+                                      items:
+                                        description: |-
+                                          A label selector requirement is a selector that contains values, a key, and an operator that
+                                          relates the key and values.
+                                        properties:
+                                          key:
+                                            description: key is the label key that the selector applies to.
+                                            type: string
+                                          operator:
+                                            description: |-
+                                              operator represents a key's relationship to a set of values.
+                                              Valid operators are In, NotIn, Exists and DoesNotExist.
+                                            type: string
+                                          values:
+                                            description: |-
+                                              values is an array of string values. If the operator is In or NotIn,
+                                              the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                              the values array must be empty. This array is replaced during a strategic
+                                              merge patch.
+                                            items:
+                                              type: string
+                                            type: array
+                                            x-kubernetes-list-type: atomic
+                                        required:
+                                          - key
+                                          - operator
+                                        type: object
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      description: |-
+                                        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                        map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                        operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                      type: object
+                                  type: object
+                                  x-kubernetes-map-type: atomic
+                                podSelector:
+                                  description: |-
+                                    podSelector is a label selector which selects pods. This field follows standard label
+                                    selector semantics; if present but empty, it selects all pods.
+
+                                    If namespaceSelector is also set, then the NetworkPolicyPeer as a whole selects
+                                    the pods matching podSelector in the Namespaces selected by NamespaceSelector.
+                                    Otherwise it selects the pods matching podSelector in the policy's own namespace.
+                                  properties:
+                                    matchExpressions:
+                                      description: matchExpressions is a list of label selector requirements. The requirements are ANDed.
+                                      items:
+                                        description: |-
+                                          A label selector requirement is a selector that contains values, a key, and an operator that
+                                          relates the key and values.
+                                        properties:
+                                          key:
+                                            description: key is the label key that the selector applies to.
+                                            type: string
+                                          operator:
+                                            description: |-
+                                              operator represents a key's relationship to a set of values.
+                                              Valid operators are In, NotIn, Exists and DoesNotExist.
+                                            type: string
+                                          values:
+                                            description: |-
+                                              values is an array of string values. If the operator is In or NotIn,
+                                              the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                              the values array must be empty. This array is replaced during a strategic
+                                              merge patch.
+                                            items:
+                                              type: string
+                                            type: array
+                                            x-kubernetes-list-type: atomic
+                                        required:
+                                          - key
+                                          - operator
+                                        type: object
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                    matchLabels:
+                                      additionalProperties:
+                                        type: string
+                                      description: |-
+                                        matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                        map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                        operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                      type: object
+                                  type: object
+                                  x-kubernetes-map-type: atomic
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                        type: object
+                      type: array
+                    additionalIngress:
+                      description: |-
+                        AdditionalIngress appends extra allowed ingress peers on the serving
+                        port. Ignored when the operator disables per-service overrides
+                        (--network-isolation-allow-service-overrides=false) or when the resolved
+                        mode is Disabled.
+                      items:
+                        description: |-
+                          NetworkPolicyPeer describes a peer to allow traffic to/from. Only certain combinations of
+                          fields are allowed
+                        properties:
+                          ipBlock:
+                            description: |-
+                              ipBlock defines policy on a particular IPBlock. If this field is set then
+                              neither of the other fields can be.
+                            properties:
+                              cidr:
+                                description: |-
+                                  cidr is a string representing the IPBlock
+                                  Valid examples are "192.168.1.0/24" or "2001:db8::/64"
+                                type: string
+                              except:
+                                description: |-
+                                  except is a slice of CIDRs that should not be included within an IPBlock
+                                  Valid examples are "192.168.1.0/24" or "2001:db8::/64"
+                                  Except values will be rejected if they are outside the cidr range
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                            required:
+                              - cidr
+                            type: object
+                          namespaceSelector:
+                            description: |-
+                              namespaceSelector selects namespaces using cluster-scoped labels. This field follows
+                              standard label selector semantics; if present but empty, it selects all namespaces.
+
+                              If podSelector is also set, then the NetworkPolicyPeer as a whole selects
+                              the pods matching podSelector in the namespaces selected by namespaceSelector.
+                              Otherwise it selects all pods in the namespaces selected by namespaceSelector.
+                            properties:
+                              matchExpressions:
+                                description: matchExpressions is a list of label selector requirements. The requirements are ANDed.
+                                items:
+                                  description: |-
+                                    A label selector requirement is a selector that contains values, a key, and an operator that
+                                    relates the key and values.
+                                  properties:
+                                    key:
+                                      description: key is the label key that the selector applies to.
+                                      type: string
+                                    operator:
+                                      description: |-
+                                        operator represents a key's relationship to a set of values.
+                                        Valid operators are In, NotIn, Exists and DoesNotExist.
+                                      type: string
+                                    values:
+                                      description: |-
+                                        values is an array of string values. If the operator is In or NotIn,
+                                        the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                        the values array must be empty. This array is replaced during a strategic
+                                        merge patch.
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                    - key
+                                    - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                description: |-
+                                  matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                  map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                  operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          podSelector:
+                            description: |-
+                              podSelector is a label selector which selects pods. This field follows standard label
+                              selector semantics; if present but empty, it selects all pods.
+
+                              If namespaceSelector is also set, then the NetworkPolicyPeer as a whole selects
+                              the pods matching podSelector in the Namespaces selected by NamespaceSelector.
+                              Otherwise it selects the pods matching podSelector in the policy's own namespace.
+                            properties:
+                              matchExpressions:
+                                description: matchExpressions is a list of label selector requirements. The requirements are ANDed.
+                                items:
+                                  description: |-
+                                    A label selector requirement is a selector that contains values, a key, and an operator that
+                                    relates the key and values.
+                                  properties:
+                                    key:
+                                      description: key is the label key that the selector applies to.
+                                      type: string
+                                    operator:
+                                      description: |-
+                                        operator represents a key's relationship to a set of values.
+                                        Valid operators are In, NotIn, Exists and DoesNotExist.
+                                      type: string
+                                    values:
+                                      description: |-
+                                        values is an array of string values. If the operator is In or NotIn,
+                                        the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                        the values array must be empty. This array is replaced during a strategic
+                                        merge patch.
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                    - key
+                                    - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                description: |-
+                                  matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                  map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                  operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        type: object
+                      type: array
+                    mode:
+                      description: |-
+                        Mode overrides the operator's default network isolation mode, subject to
+                        the operator's minimum-mode floor.
+                      enum:
+                        - Strict
+                        - IngressOnly
+                        - Disabled
+                      type: string
+                  type: object
                 noKvOffload:
                   description: |-
                     NoKvOffload keeps the KV cache in system RAM instead of VRAM.
@@ -4726,6 +5356,74 @@ spec:
                           type: integer
                       type: object
                   type: object
+                radianceConfig:
+                  description: |-
+                    RadianceConfig configures the radiance runtime.
+                    Only used when Runtime is "radiance".
+                  properties:
+                    additionalModels:
+                      description: |-
+                        AdditionalModels are further Models this Radiance process serves
+                        beside spec.modelRef. Each Model's file is staged and mounted
+                        read-only, and LLMKube writes its path into the models: entry called
+                        Name. Radiance loads a model when a request names it.
+                      items:
+                        description: RadianceModel is one extra model a Radiance process serves.
+                        properties:
+                          file:
+                            description: |-
+                              File picks which file of the Model is served, for a Model that stages
+                              several (spec.files): a name as staged. Empty serves the Model's
+                              primary file.
+                            maxLength: 512
+                            type: string
+                          modelRef:
+                            description: |-
+                              ModelRef names a Model in this namespace. Several entries may name the
+                              same Model to serve different files of it.
+                            minLength: 1
+                            type: string
+                          name:
+                            description: |-
+                              Name is the model id requests use: the key under models: in the
+                              rendered file. No ':': Radiance reserves it for base:adapter ids and
+                              refuses such a name at startup.
+                            maxLength: 128
+                            minLength: 1
+                            pattern: ^[A-Za-z0-9][A-Za-z0-9._/-]*$
+                            type: string
+                        required:
+                          - modelRef
+                          - name
+                        type: object
+                      maxItems: 8
+                      type: array
+                      x-kubernetes-list-map-keys:
+                        - name
+                      x-kubernetes-list-type: map
+                    config:
+                      description: |-
+                        Config is Radiance YAML (server, cards, memory, scheduler, defaults,
+                        groups, models, ...), merged over the file LLMKube generates: mappings
+                        merge key by key, any other value replaces the generated one.
+                        LLMKube owns server.port (the container port), server.host
+                        (spec.bindAddress) and the model of every entry it serves
+                        (spec.modelRef and each additionalModels name); setting them here is
+                        rejected. server.api-key is rejected too: keep the key in a Secret,
+                        expose it through spec.env, and name that variable in
+                        server.api-key-env. YAML anchors, aliases and merge keys (<<) are
+                        expanded before the merge. The pod restarts when this changes:
+                        Radiance does not reload its config.
+                      maxLength: 65536
+                      type: string
+                    modelFile:
+                      description: |-
+                        ModelFile picks which file of spec.modelRef's Model is served, for a
+                        Model that stages several (spec.files): a name as staged, such as
+                        "qwen3.8-27b-iq5r-v4.rad". Empty serves the Model's primary file.
+                      maxLength: 512
+                      type: string
+                  type: object
                 reasoningBudget:
                   description: |-
                     ReasoningBudget caps the number of reasoning tokens the model is allowed to
@@ -4908,6 +5606,8 @@ spec:
                       - vLLM: Prometheus metrics scrape (vllm:num_requests_running)
                       - TGI: Prometheus metrics scrape (tgi_batch_current_size)
                       - SGLang: Prometheus metrics scrape (sglang:num_running_reqs)
+                      - radiance: Prometheus metrics scrape (vllm:num_requests_running)
+                      - dluth: native /idle endpoint (200 idle, 503 busy)
                       - generic: optional AnnotationIdleEndpoint annotation for custom probe
                   properties:
                     force:
@@ -4953,9 +5653,10 @@ spec:
                         before applying a Deployment pod-template update. When true, the controller
                         probes each replica and defers the rollout until all replicas are idle or the
                         idleTimeoutSeconds expires. Idle detection is runtime-specific: llama.cpp uses
-                        /slots, vLLM/TGI/SGLang scrape Prometheus gauges, and generic runtimes may set
-                        AnnotationIdleEndpoint for a custom HTTP probe. Runtimes without idle detection
-                        support proceed immediately with ReasonIdleCheckUnsupported.
+                        /slots, vLLM/TGI/SGLang scrape Prometheus gauges, dluth probes /idle, and
+                        generic runtimes may set AnnotationIdleEndpoint for a custom HTTP probe.
+                        Runtimes without idle detection support proceed immediately with
+                        ReasonIdleCheckUnsupported.
                       type: boolean
                   type: object
                 ropeScaling:
@@ -5005,6 +5706,9 @@ spec:
                     "vllm": vLLM OpenAI-compatible server with PagedAttention.
                     "tgi": HuggingFace Text Generation Inference server.
                     "sglang": SGLang OpenAI-compatible server with RadixAttention prefix caching.
+                    "radiance": Radiance AMD GPU server (ROCm/HIP) serving .rad files; needs spec.image, configured through spec.radianceConfig.
+                    "dluth": Dlúth AOT-kernel CUDA engine (github.com/defilantech/dluth), OpenAI-compatible;
+                    single-node or multi-node on NVIDIA GB10, configured through spec.dluthConfig.
                     Metal-agent only (the Model must set hardware.accelerator: metal):
                     "mlx-server", "omlx", "vllm-swift", "ollama", "tensorfold" (TensorFold,
                     exact speculative decoding on MLX; serves an MLX model directory). The
@@ -5018,12 +5722,14 @@ spec:
                     - vllm
                     - tgi
                     - sglang
+                    - radiance
                     - generic
                     - mlx-server
                     - omlx
                     - vllm-swift
                     - ollama
                     - tensorfold
+                    - dluth
                   type: string
                 runtimeClassName:
                   description: |-
@@ -5037,6 +5743,23 @@ spec:
                     Most clusters running the NVIDIA GPU Operator with the default toolkit
                     env do not need this set; it is a safety hatch for clusters where the
                     runtime configuration is non-default.
+                  type: string
+                schedulerName:
+                  description: |-
+                    SchedulerName names the scheduler that places the inference Pods, in the
+                    same form as a Pod's spec.schedulerName (for example "kai-scheduler");
+                    unset leaves the default scheduler in charge. A non-empty value must be a
+                    DNS-1123 subdomain, which is stricter than the API server's own rule for
+                    a Pod: it accepts any string there and leaves a Pod whose scheduler does
+                    not exist Pending, so the check fails on the InferenceService instead.
+
+                    It is set on the serving Pod template, so spec.multiNode member Pods
+                    carry it too; each member is pinned to its node with spec.nodeName,
+                    which bypasses the scheduler. The model prefetch and file-listing Jobs,
+                    the ModelRouter proxy and the metal relay Deployment stay on the default
+                    scheduler, and a Metal service's inference process runs outside any Pod.
+                  maxLength: 253
+                  pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                   type: string
                 securityContext:
                   description: SecurityContext defines container-level security attributes for the inference container.
@@ -5590,7 +6313,7 @@ spec:
                     toolCallParser:
                       description: |-
                         Agentic glue
-                        ToolCallParser selects the tool-call extraction format. For foreman
+                        ToolCallParser selects the tool-call extraction format. For agentic
                         tool-loop workloads. Maps to SGLang --tool-call-parser flag.
 
                         glm and glm45 both select the GLM-4.5/4.7 MoE detector; SGLang
@@ -5684,8 +6407,12 @@ spec:
                   description: |-
                     SpeculativeDecoding configures speculative decoding for the llama.cpp
                     runtime using MTP (Multi-Token Prediction) or draft-model decoding.
-                    Maps to llama.cpp --spec-type and --spec-draft-n-max flags. Only the
-                    "llamacpp" runtime supports this field; other runtimes must not set it.
+                    Maps to llama.cpp --spec-type and --spec-draft-n-max flags. The
+                    "tensorfold" and "dluth" runtimes read only draftModelRef (with a draft
+                    type such as draft-dflash): the operator stages that Model and passes
+                    its directory to --drafter (tensorfold) or --draft (dluth); draftModel
+                    and numSpeculativeTokens are not used there.
+                    Other runtimes must not set it.
                   properties:
                     draftModel:
                       description: |-
@@ -5805,6 +6532,34 @@ spec:
                     the Kueue integration, which holds a queue-labeled service suspended
                     until its ClusterQueue admits it). Defaults to false.
                   type: boolean
+                tensorFoldConfig:
+                  description: |-
+                    TensorFoldConfig holds configuration for the TensorFold runtime on GPU
+                    nodes. Only used when Runtime is "tensorfold" and the Model is not a
+                    Metal Model (those are served by the metal-agent).
+                  properties:
+                    dropPageCacheBeforeBoot:
+                      description: |-
+                        DropPageCacheBeforeBoot syncs and drops the node's page cache after the
+                        pod has staged its weights and right before the engine starts. On a GPU
+                        that shares host memory, staged weights stay in the page cache, which
+                        CUDA's free memory does not count, so the engine can refuse a start on a
+                        node with plenty available but little free. It adds one privileged init
+                        container (the namespace's Pod Security level must allow privileged
+                        pods), and the drop is node-wide, as with
+                        spec.multiNode.memory.dropPageCacheBeforeBoot.
+                      type: boolean
+                    unifiedMemory:
+                      description: |-
+                        UnifiedMemory says the GPU shares host memory (DGX Spark, GB10). There
+                        the pod's memory limit does not bound CUDA allocations, so the operator
+                        caps the engine itself: TENSORFOLD_CUDA_MEMORY_LIMIT_GB is set to the
+                        pod's memory limit less a tenth of it (at least 4 GiB), in whole GiB.
+                        Leave it unset on a discrete GPU, where the pod's memory is host RAM and
+                        says nothing about the card. A TENSORFOLD_CUDA_MEMORY_LIMIT_GB entry in
+                        spec.env wins over the derived value.
+                      type: boolean
+                  type: object
                 tensorOverrides:
                   description: |-
                     TensorOverrides provides fine-grained tensor placement overrides for power users.
@@ -5813,6 +6568,20 @@ spec:
                   items:
                     type: string
                   type: array
+                terminationGracePeriodSeconds:
+                  description: |-
+                    TerminationGracePeriodSeconds is how long the kubelet waits after SIGTERM
+                    before it kills the inference container. Unset keeps the Kubernetes
+                    default of 30 and renders nothing, so an operator upgrade rolls no Pods.
+                    A stopping Pod holds its GPU, so a Recreate rollout or a ModelPool swap
+                    waits for it; keep the pool's spec.swapBudget longer than this.
+
+                    It is set on the serving Pod template, so spec.multiNode member Pods
+                    carry it too. It has no effect on a Metal service.
+                  format: int64
+                  maximum: 3600
+                  minimum: 1
+                  type: integer
                 tgiConfig:
                   description: |-
                     TGIConfig holds configuration for the TGI runtime.
@@ -6438,14 +7207,30 @@ spec:
                   rule: '!has(self.parallelSlots) || self.parallelSlots <= 64 || (has(self.runtime) && self.runtime in [''vllm'',''vllm-swift''])'
                 - message: 'multiNode serves one group: replicas must be 1 or unset'
                   rule: '!has(self.multiNode) || !has(self.replicas) || self.replicas <= 1'
-                - message: multiNode is supported for runtime vllm in this release
-                  rule: '!has(self.multiNode) || (has(self.runtime) && self.runtime == ''vllm'')'
+                - message: multiNode is supported for runtime vllm and dluth in this release
+                  rule: '!has(self.multiNode) || (has(self.runtime) && self.runtime in [''vllm'',''dluth''])'
                 - message: 'stageModel and skipModelInit cannot both be true: one asks the operator to stage the Model, the other declines staging'
                   rule: '!(has(self.stageModel) && self.stageModel && has(self.skipModelInit) && self.skipModelInit)'
-                - message: endpoint.apiKeySecretRef is supported for runtime vllm and sglang in this release
-                  rule: '!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef) || (has(self.runtime) && self.runtime in [''vllm'',''sglang''])'
+                - message: endpoint.apiKeySecretRef is supported for runtime vllm, sglang and dluth in this release
+                  rule: '!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef) || (has(self.runtime) && self.runtime in [''vllm'',''sglang'',''dluth''])'
                 - message: with spec.command set, LLMKube cannot configure SGLang endpoint authentication; drop spec.command, or remove endpoint.apiKeySecretRef and configure authentication in your custom command
                   rule: '!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef) || !has(self.runtime) || self.runtime != ''sglang'' || !has(self.command) || self.command.size() == 0'
+                - message: tensorFoldConfig is only used with runtime tensorfold
+                  rule: '!has(self.tensorFoldConfig) || (has(self.runtime) && self.runtime == ''tensorfold'')'
+                - message: dluthConfig is only used with runtime dluth
+                  rule: '!has(self.dluthConfig) || (has(self.runtime) && self.runtime == ''dluth'')'
+                - message: 'tensorFoldConfig.unifiedMemory needs resources.memory or resources.hostMemory: the engine''s CUDA cap is derived from the pod''s memory limit'
+                  rule: '!has(self.tensorFoldConfig) || !has(self.tensorFoldConfig.unifiedMemory) || !self.tensorFoldConfig.unifiedMemory || (has(self.resources) && (has(self.resources.memory) || has(self.resources.hostMemory)))'
+                - message: spec.radianceConfig is only used with runtime radiance
+                  rule: '!has(self.radianceConfig) || (has(self.runtime) && self.runtime == ''radiance'')'
+                - message: runtime radiance takes no command-line options besides --config, which LLMKube sets; put settings in spec.radianceConfig.config
+                  rule: '!has(self.runtime) || self.runtime != ''radiance'' || ((!has(self.extraArgs) || size(self.extraArgs) == 0) && (!has(self.args) || size(self.args) == 0))'
+                - message: 'runtime radiance needs spec.image: LLMKube ships no default Radiance image'
+                  rule: '!has(self.runtime) || self.runtime != ''radiance'' || (has(self.image) && size(self.image) > 0)'
+                - message: runtime radiance needs LLMKube to stage the .rad file; remove spec.skipModelInit
+                  rule: '!has(self.runtime) || self.runtime != ''radiance'' || !has(self.skipModelInit) || !self.skipModelInit'
+                - message: spec.radianceConfig.additionalModels names must differ from spec.modelRef, the id of the primary model
+                  rule: '!has(self.radianceConfig) || !has(self.radianceConfig.additionalModels) || self.radianceConfig.additionalModels.all(m, m.name != self.modelRef)'
             status:
               description: status defines the observed state of InferenceService
               properties:

@@ -1010,6 +1010,13 @@
             "null"
           ]
         },
+        "automountServiceAccountToken": {
+          "description": "AutomountServiceAccountToken controls whether the Kubernetes API\nservice account token is mounted into rendered inference pods. When\nunset, it defaults to false whenever network isolation is active\n(IngressOnly or Strict) so a sandboxed serving process cannot reach the\nKubernetes API with the namespace's default ServiceAccount, and leaves\nthe PodSpec field unset when isolation is Disabled so operator upgrades\ndo not unexpectedly roll existing GPU pods. Set explicitly to false to\ndisable token mounting independently of network isolation, or true for\ncustom runtime images that require in-cluster Kubernetes API access.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "autoscaling": {
           "additionalProperties": false,
           "description": "Autoscaling configures horizontal pod autoscaling for the inference service.\nWhen set, the controller creates and manages an HPA resource targeting the\ninference Deployment. Requires Prometheus Adapter for custom metrics.\nMutually exclusive with manual replica management: when autoscaling is enabled,\nthe Replicas field serves as the initial replica count only.\nNot supported with multiNode: a multiNode service gets no HPA, and the\nAutoscalingReady condition reports UnsupportedForMultiNode.",
@@ -1206,13 +1213,96 @@
             "null"
           ]
         },
+        "dluthConfig": {
+          "additionalProperties": false,
+          "description": "DluthConfig holds configuration for the Dlúth runtime.\nOnly used when Runtime is \"dluth\".",
+          "properties": {
+            "cacheMB": {
+              "description": "CacheMB is the host-memory budget in MiB for prefix snapshots, mapped to\nDlúth's --cache-mb. 0 disables the cache; unset leaves Dlúth's default.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "comm": {
+              "description": "Comm selects the multi-node collective transport, mapped to Dlúth's\n--comm. \"auto\" prefers RoCE v2 RDMA and falls back to TCP, \"rdma\"\nrequires it, \"tcp\" uses pure-Rust TCP collectives over the rendezvous\naddress. Only meaningful with spec.multiNode; unset leaves Dlúth's\ndefault (auto).",
+              "enum": [
+                "auto",
+                "rdma",
+                "tcp"
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "dropPageCacheBeforeBoot": {
+              "description": "DropPageCacheBeforeBoot syncs and drops the node's page cache after the\npod has staged its weights and right before the engine starts. On a GPU\nthat shares host memory (GB10), staged weights stay in the page cache,\nwhich the engine's memory estimate does not count, so the start can be\nrefused on a node with plenty available but little free. It adds one\nprivileged init container (the namespace's Pod Security level must allow\nprivileged pods), and the drop is node-wide, as with\nspec.multiNode.memory.dropPageCacheBeforeBoot.\nOn a spec.multiNode service the group's spec.multiNode.memory block is\nthe recommended owner of the drop: when both ask for it, only the\ngroup's memory-prep container is added to each member pod. When this\nfield is the only dropper asked on a multi-node service, its container\nruns before the group's sysctl container.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "effort": {
+              "description": "Effort is the default reasoning effort applied when a request omits\nreasoning_effort, mapped to Dlúth's --effort. \"off\" and \"none\" both mean\nno thinking; the rest are Dlúth's own scale.",
+              "enum": [
+                "off",
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "queue": {
+              "description": "Queue is the maximum number of requests that may wait before a further\nrequest is refused with a 503, mapped to Dlúth's --queue. It must be at\nleast 1; unset leaves Dlúth's default.",
+              "format": "int32",
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "rdmaTrafficClass": {
+              "description": "RdmaTrafficClass sets the RoCE v2 IP traffic class (DSCP) as Dlúth's\nDLUTH_RDMA_TC environment variable, for example 106. It must fit Dlúth's\nu8 bound (0-255); unset leaves Dlúth's default (106). Only read when the\ngroup communicates over RDMA (--comm auto or rdma), and emitted only on\nspec.multiNode members: a single-node service has no group to mark, so\nthe field is inert there.",
+              "format": "int32",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "thinkingBudget": {
+              "description": "ThinkingBudget caps the tokens one reply may spend thinking, mapped to\nDlúth's --thinking-budget. 0 leaves Dlúth's own default.",
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "endpoint": {
           "additionalProperties": false,
           "description": "Endpoint defines the service endpoint configuration",
           "properties": {
             "apiKeySecretRef": {
               "additionalProperties": false,
-              "description": "APIKeySecretRef names a Secret key holding the API key callers must\npresent as \"Authorization: Bearer \u003ckey\u003e\". vLLM reads it as VLLM_API_KEY;\nSGLang's launcher writes LLMKUBE_API_KEY to a private, memory-backed\nconfig file and unsets the variable before starting SGLang. kubectl exec\nsessions still receive LLMKUBE_API_KEY from the container's Secret reference.\nThe key stays out of the pod spec and OS process arguments, but SGLang may still print\napi_key in its startup log (verified on v0.5.19). Treat pod logs and any\ndownstream log storage as credentials until upstream redacts api_key\nand admin_api_key. vLLM does not have this command-line/log exposure.\nBoth runtimes leave /health and /metrics open, so probes keep working.\nSupported for runtime vllm and sglang. A key change takes effect when the\npods restart. An --api-key already in extraArgs wins; LLMKube then adds\nnothing. Cannot be combined with gateway.enabled: the gateway does not\nforward the key. Not supported on ModelRouter.",
+              "description": "APIKeySecretRef names a Secret key holding the API key callers must\npresent as \"Authorization: Bearer \u003ckey\u003e\". vLLM reads it as VLLM_API_KEY;\nDlúth reads it as DLUTH_API_KEY; SGLang's launcher writes LLMKUBE_API_KEY\nto a private, memory-backed config file and unsets the variable before\nstarting SGLang. kubectl exec sessions still receive the variable from the\ncontainer's Secret reference.\nThe key stays out of the pod spec and OS process arguments, but SGLang may still print\napi_key in its startup log (verified on v0.5.19). Treat pod logs and any\ndownstream log storage as credentials until upstream redacts api_key\nand admin_api_key. vLLM does not have this command-line/log exposure.\nAll three runtimes leave /health and /metrics open, so probes keep working\n(Dlúth also leaves /idle open).\nSupported for runtime vllm, sglang and dluth. A key change takes effect when the\npods restart. An --api-key already in extraArgs wins for the runtimes that\ntake the flag; LLMKube then adds nothing. Dlúth takes no command-line key:\nit reads only DLUTH_API_KEY, so an --api-key in extraArgs would be an\nunknown-argument error there. Cannot be combined with gateway.enabled: the\ngateway does not forward the key. Not supported on ModelRouter.",
               "properties": {
                 "key": {
                   "description": "The key of the secret to select from.  Must be a valid secret key.",
@@ -1578,7 +1668,7 @@
           ]
         },
         "extraArgs": {
-          "description": "ExtraArgs provides additional command-line arguments passed directly to the\nruntime process. Use for flags not yet supported as typed CRD fields.\nThey are added alongside the operator's own flags, but the operator may\nstill append arguments of its own afterward (for example llama.cpp's\n--metrics), so do not rely on extraArgs overriding a flag by position.\nSupported by the \"llamacpp\", \"llamacpp-router\", \"sglang\", \"tgi\" and\n\"vllm\" runtimes. Ignored by \"generic\" (which takes spec.args instead)\nand \"personaplex\" — except that whenever spec.command is set, extraArgs\nare appended after spec.args regardless of runtime.\nExample: [\"--seed\", \"42\", \"--log-disable\"]",
+          "description": "ExtraArgs provides additional command-line arguments passed directly to the\nruntime process. Use for flags not yet supported as typed CRD fields.\nThey are added alongside the operator's own flags, but the operator may\nstill append arguments of its own afterward (for example llama.cpp's\n--metrics), so do not rely on extraArgs overriding a flag by position.\nSupported by the \"llamacpp\", \"llamacpp-router\", \"sglang\", \"tgi\" and\n\"vllm\" runtimes. Ignored by \"generic\" (which takes spec.args instead)\nand \"personaplex\" — except that whenever spec.command is set, extraArgs\nare appended after spec.args regardless of runtime. Rejected for\n\"radiance\", which takes no command-line options besides --config: put its\nsettings in spec.radianceConfig.config.\nExample: [\"--seed\", \"42\", \"--log-disable\"]",
           "items": {
             "type": "string"
           },
@@ -3984,7 +4074,7 @@
           ]
         },
         "mode": {
-          "description": "Mode selects how the model is served: \"chat\" (default) for\nchat/completion, \"embedding\" for /v1/embeddings, \"rerank\" for /v1/rerank.\nFor the llamacpp runtime it auto-appends the required flags (embedding -\u003e\n--embedding --pooling last; rerank -\u003e --reranking --embedding --pooling\nrank); any flag already set in spec.extraArgs wins. When unset, the mode is\ninferred from spec.extraArgs / spec.endpoint.path. The resolved value is\nalways reported in status.mode.",
+          "description": "Mode selects how the model is served: \"chat\" (default) for\nchat/completion, \"embedding\" for /v1/embeddings, \"rerank\" for /v1/rerank.\nFor the llamacpp runtime it auto-appends the required flags (embedding -\u003e\n--embedding; rerank -\u003e --reranking --embedding --pooling rank); any flag\nalready set in spec.extraArgs wins. Embedding pooling follows the GGUF's\npooling_type metadata. When the Model's status.gguf.poolingType is\n\"unspecified\" (the GGUF has no pooling_type), embedding also gets\n--pooling last, since llama.cpp would otherwise use pooling none and\n/v1/embeddings would fail with \"Pooling type 'none' is not OAI\ncompatible\". Set extraArgs: [\"--pooling\", \"\u003cvalue\u003e\"] to choose another\nvalue, or for a Model whose status has no poolingType because its\nsource is one whose header the controller never reads (pvc://, oci://,\na HuggingFace repo).\nWhen unset, the mode is inferred from spec.extraArgs / spec.endpoint.path.\nThe resolved value is always reported in status.mode.",
           "enum": [
             "chat",
             "embedding",
@@ -4020,9 +4110,80 @@
               ]
             },
             "prefetch": {
-              "description": "Prefetch asks for the Model's weights to be staged into this cache claim\nby a prefetch Job before any serving pod consumes them.\n\nOn an InferenceService, the operator runs the referenced Model's\nprefetch Job against this service's resolved cache claim (claimName,\nelse the Model's spec.modelCache.claimName, else the operator cache),\nplaced by the Model's prefetchNodeSelector, prefetchTolerations and\nprefetchAffinity, whether or not the Model sets spec.prefetch. The\nservice creates no pods, and rolls no new pod template, until that\nprefetch has succeeded for the Model's current spec; meanwhile it\nreports ModelPrefetched=False with reason WaitingForPrefetch (or\nPrefetchFailed, with the live workload left as it was). Once staged, the\nserving pods mount the claim read-only with no downloader init\ncontainer, and fail with PrefetchedFilesMissing rather than download on\nthe serving node if a staged file is absent. Progress is reported per\nclaim in the Model's status.prefetch.\n\nOn a Model, it is equivalent to spec.prefetch: either field makes the\nModel stage itself into its own modelCache.claimName.\n\nCannot be set with persistence Ephemeral: an emptyDir cannot be\nprefetched. Reported as PrefetchNotApplicable, and not waited for, only\nwhere nothing downloads at serve time: Metal (no cache claim is\nmounted) and pre-staged sources (pvc://, oci://, local paths). A\nrequest the pods could not consume is refused and held as\nPrefetchUnsupported: model caching disabled on the operator, a runtime\nthe operator does not stage, a spec.speculativeDecoding.draftModelRef or a\nspec.vllmConfig.speculative.model, a multiNode member with its own\nmodelCache.claimName, or a source the downloader does not stage ahead\nof time (s3://).",
+              "description": "Prefetch asks for the Model's weights to be staged into this cache claim\nby a prefetch Job before any serving pod consumes them.\n\nOn an InferenceService, the operator runs the referenced Model's\nprefetch Job against this service's resolved cache claim (claimName,\nelse the Model's spec.modelCache.claimName, else the operator cache),\nplaced by the Model's prefetchNodeSelector, prefetchTolerations and\nprefetchAffinity, whether or not the Model sets spec.prefetch. The\nservice creates no pods, and rolls no new pod template, until that\nprefetch has succeeded for the Model's current spec; meanwhile it\nreports ModelPrefetched=False with reason WaitingForPrefetch (or\nPrefetchFailed, with the live workload left as it was). Once staged, the\nserving pods mount the weights at /models read-only with no downloader\ninit container, and fail with PrefetchedFilesMissing rather than download\non the serving node if a staged file is absent. The claim itself is\nwritable only where the runtime cache is applied. Progress is reported per\nclaim in the Model's status.prefetch.\n\nOn a Model, it is equivalent to spec.prefetch: either field makes the\nModel stage itself into its own modelCache.claimName.\n\nCannot be set with persistence Ephemeral: an emptyDir cannot be\nprefetched. Reported as PrefetchNotApplicable, and not waited for, only\nwhere nothing downloads at serve time: Metal (no cache claim is\nmounted) and pre-staged sources (pvc://, oci://, local paths). A\nrequest the pods could not consume is refused and held as\nPrefetchUnsupported: model caching disabled on the operator, a runtime\nthe operator does not stage, a spec.speculativeDecoding.draftModelRef or a\nspec.vllmConfig.speculative.model, a multiNode member with its own\nmodelCache.claimName, or a source the downloader does not stage ahead\nof time (a bare Hugging Face repo ID without spec.files).",
               "type": [
                 "boolean",
+                "null"
+              ]
+            },
+            "runtimeCache": {
+              "additionalProperties": false,
+              "description": "RuntimeCache keeps the runtime's compile and autotune caches on the\ncache claim this service mounts, or on a claim of its own with storage,\nunder a per-service directory that no other service can reach. See\nRuntimeCacheSpec for the paths it covers, the variables that relocate\nthem, and the cases where it is ignored.",
+              "properties": {
+                "enabled": {
+                  "description": "Enabled keeps the runtime's compile and autotune caches on the model\ncache claim, or on a claim of their own with storage, so a restarted or\nrescheduled Pod skips the kernel builds and autotuning it would\notherwise repeat.\n\nThe serving Pod mounts the claim's\n_runtime-cache/\u003cnamespace\u003e/\u003cname\u003e directory, read-write, at\n/runtime-cache (or at mountPath when one is set), and points the\nruntime's caches into it with the\nruntime's own environment variables: vLLM's VLLM_CACHE_ROOT,\nTRITON_CACHE_DIR, TILELANG_CACHE_DIR, TORCHINDUCTOR_CACHE_DIR and\nFLASHINFER_WORKSPACE_BASE, or SGLang's SGLANG_CACHE_DIR. The directory\nis per InferenceService and is never shared: these caches hold compiled\nshared objects the runtime loads.\n\nA spec.env entry naming one of those variables wins, and a volume in\nextraVolumeMounts mounted exactly at one of the runtimes' default cache\npaths takes that cache over; a volume at the mount root itself means the\noperator adds nothing.\n\nWithout storage it is emitted only where the serving Pod mounts a\nwritable cache claim and the runtime implements a cache (vLLM and\nSGLang) or mountPath opts a runtime without a built-in list in.\nEverywhere else the field is reported as ignored with a\nRuntimeCacheUnsupported warning event, a claim with no writable access\nmode with a RuntimeCacheClaimReadOnly one, and a prefetched service\nwhose own podSecurityContext.fsGroup is set to a value other than the\noperator's group, or to any value when the operator sets no fsGroup\n(--default-fsgroup=0), with a RuntimeCacheFSGroupMismatch one; with\n--model-cache-prep=never a Pod that gets no fsGroup (a\npodSecurityContext without one, or none and --default-fsgroup=0) is\ndeclined with a RuntimeCacheNeedsPrepare event. It cannot carry\nenabled: true beside persistence Ephemeral, which leaves no claim to\nkeep a cache on, unless storage gives the cache a claim of its own. On\nthe model cache claim the operator never deletes the directory, and it\ncounts against the claim's size alongside the weights.",
+                  "type": "boolean"
+                },
+                "mountPath": {
+                  "description": "MountPath is where the serving Pod mounts the per-service cache\ndirectory. It defaults to /runtime-cache (#2636).\n\nvLLM and SGLang do not need it: the operator knows their cache\nvariables and points them under its own root. Set it to relocate those\ncaches under a path of your choosing; the variables then name paths\nunder MountPath.\n\nIt is also how a runtime with no built-in list of cache variables opts\nin — a generic image keeping its home directory on the claim, a KV\ncache save path, a disk conversation cache. The operator then mounts\nand creates the directory but injects no variables, because it cannot\nknow which ones the image reads: point the runtime at MountPath with\nspec.env or the image's own configuration. Without a mountPath such a\nruntime is still declined with a RuntimeCacheUnsupported warning event.\n\nThe path must be a clean absolute path: no empty, . or .. segments\nand no trailing slash, so what admission checks is what the Pod\nmounts. Control characters have no place in a mount path. It must\nnot be /, and not /models or anything under it: that is the read-only\nweights mount. The reconciler additionally declines\na path that names, after cleaning, or lands under a directory the\nPod owns: /dev (device nodes), /proc, /sys, /run (including the\nshared-memory and endpoint-key mounts), and /draft (the draft-model\nremount). A runtime that stages no model by itself — generic, TGI,\nPersonaPlex — needs spec.stageModel: true, or the Pod mounts no claim.\nAs with the default, the directory stays per service,\nand a volume in extraVolumeMounts mounted exactly at MountPath takes\nthe feature over.",
+                  "maxLength": 4096,
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "mountPath must be a clean absolute path without empty, . or .. segments, control characters, or a trailing slash, and it cannot be /, /dev/shm, /models or anything under /models: a dirty path would mount somewhere other than what admission checked, and those paths hide the Pod filesystem, the operator's shared-memory mount, or the read-only weights mount",
+                      "rule": "self.matches('^/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*)(/([^./[:cntrl:]][^/[:cntrl:]]*|[.][^./[:cntrl:]][^/[:cntrl:]]*|[.][.][^./[:cntrl:]][^/[:cntrl:]]*))*$') \u0026\u0026 self != '/' \u0026\u0026 self != '/dev/shm' \u0026\u0026 self != '/models' \u0026\u0026 !self.startsWith('/models/')"
+                    }
+                  ]
+                },
+                "storage": {
+                  "additionalProperties": false,
+                  "description": "Storage keeps the per-service directory on a claim of its own instead\nof the model cache claim (#2635), so a full runtime cache cannot block\nthe weights and the weights cannot block the cache. The operator\ncreates the ReadWriteOnce PersistentVolumeClaim \u003cname\u003e-runtime-cache,\nowned by the InferenceService and deleted with it. The claim does not\ndepend on how the weights are stored, so the declines that come from\nthe model cache claim do not apply (see docs/MODEL-CACHE.md).\n\nA ReadWriteOnce claim serves one Pod, so a service that can run more\nthan one (replicas above 1, autoscaling.maxReplicas above 1, or\nmultiNode) is declined with a RuntimeCacheUnsupported warning event.\nSupported on the InferenceService only; a Model rejects it.",
+                  "properties": {
+                    "size": {
+                      "description": "Size is the storage request of the \u003cname\u003e-runtime-cache claim. When the\nclaim already exists with a smaller request, the operator raises it\nonce the claim is Bound and the StorageClass expands the volume if its\nallowVolumeExpansion is true; a rejected request surfaces as a\nRuntimeCacheResizeRejected warning while the service keeps the claim\nas it is. A smaller size never shrinks the claim.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "x-kubernetes-validations": [
+                        {
+                          "message": "size must be a positive Kubernetes quantity",
+                          "rule": "isQuantity(self) \u0026\u0026 quantity(self).isGreaterThan(quantity('0'))"
+                        }
+                      ]
+                    },
+                    "storageClassName": {
+                      "description": "StorageClassName is the class of the claim the operator creates. An\nempty value uses the cluster default; the operator's\n--model-cache-storage-class does not apply. The class of an existing\nclaim is never changed.",
+                      "maxLength": 63,
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "size is required",
+                      "rule": "has(self.size)"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "enabled"
+              ],
+              "type": [
+                "object",
                 "null"
               ]
             },
@@ -4079,6 +4240,10 @@
             {
               "message": "prefetch cannot be set when persistence is Ephemeral: there is no cache volume to stage into",
               "rule": "!(has(self.persistence) \u0026\u0026 self.persistence == 'Ephemeral' \u0026\u0026 has(self.prefetch) \u0026\u0026 self.prefetch)"
+            },
+            {
+              "message": "runtimeCache cannot be enabled when persistence is Ephemeral without runtimeCache.storage: the weights land in an emptyDir and no claim survives to keep the runtime's compiled kernels on",
+              "rule": "!(has(self.persistence) \u0026\u0026 self.persistence == 'Ephemeral' \u0026\u0026 has(self.runtimeCache) \u0026\u0026 self.runtimeCache.enabled \u0026\u0026 !has(self.runtimeCache.storage))"
             }
           ]
         },
@@ -4107,7 +4272,7 @@
           "description": "MultiNode serves this model across several nodes as one gang of pods.\nRank 0 serves the endpoint; the Service selects it as usual. Replicas\nmust be 1 or unset. See docs/multi-node-inference.md.",
           "properties": {
             "ibGIDIndex": {
-              "description": "IBGIDIndex sets NCCL_IB_GID_INDEX for every member (3 is RoCE v2 on the\nConnectX-7 parts we run). Unset leaves NCCL's default.",
+              "description": "IBGIDIndex sets the RoCE v2 GID table index for every member (3 is RoCE\nv2 on the ConnectX-7 parts we run): NCCL_IB_GID_INDEX for vLLM,\nDLUTH_RDMA_GID_INDEX for dluth. Unset leaves the runtime's default.",
               "format": "int32",
               "minimum": 0,
               "type": [
@@ -4126,21 +4291,21 @@
                     "description": "Fabric is this member's fabric configuration.",
                     "properties": {
                       "address": {
-                        "description": "Address is the member's IP on the fabric. Rank 0's address is the\nrendezvous address every other rank dials; for other ranks it seeds the\nruntime's own host IP (vLLM: VLLM_HOST_IP). Optional on ranks \u003e= 1.",
+                        "description": "Address is the member's IP on the fabric. Rank 0's address is the\nrendezvous address every other rank dials (dluth: --master-addr); for\nother ranks it seeds the runtime's own host IP (vLLM: VLLM_HOST_IP).\nOptional on ranks \u003e= 1.",
                         "type": [
                           "string",
                           "null"
                         ]
                       },
                       "ibHCA": {
-                        "description": "IBHCA is the RDMA device NCCL may use (NCCL_IB_HCA). An exact device\nname (rocep1s0f0) or a prefix (mlx5). Unset lets NCCL enumerate.",
+                        "description": "IBHCA is the RDMA device the runtime may use (NCCL_IB_HCA for vLLM,\nDLUTH_RDMA_DEVS for dluth). An exact device name (rocep1s0f0) or a\nprefix (mlx5). Unset lets the runtime enumerate.",
                         "type": [
                           "string",
                           "null"
                         ]
                       },
                       "socketInterface": {
-                        "description": "SocketInterface is the NIC that carries the bootstrap traffic\n(NCCL_SOCKET_IFNAME, GLOO_SOCKET_IFNAME, TP_SOCKET_IFNAME).",
+                        "description": "SocketInterface is the NIC that carries the bootstrap traffic\n(NCCL_SOCKET_IFNAME, GLOO_SOCKET_IFNAME, TP_SOCKET_IFNAME). Dlúth reads\nno socket-interface setting and ignores it.",
                         "type": [
                           "string",
                           "null"
@@ -4187,13 +4352,43 @@
             },
             "memory": {
               "additionalProperties": false,
-              "description": "Memory prepares each member node's memory right before the member's\nruntime starts. Unset adds nothing to the member pods.",
+              "description": "Memory looks after each member node's memory: it can prepare it right\nbefore the member's runtime starts (a page-cache drop and vm sysctls)\nand watch it for as long as the member runs (a sidecar that flushes the\npage cache and can suspend the group). Unset adds nothing to the member\npods.",
               "properties": {
                 "dropPageCacheBeforeBoot": {
                   "description": "DropPageCacheBeforeBoot syncs and drops the node's page cache after the\nmember has staged its weights and before its runtime container starts.",
                   "type": [
                     "boolean",
                     "null"
+                  ]
+                },
+                "flushBelowMemFree": {
+                  "description": "FlushBelowMemFree drops the node's page cache while the member runs\nwhenever MemFree falls below it and there is page cache to drop (more\nthan 512Mi of Cached that is not Shmem), with at least 5 seconds between\ntwo drops.\nPage cache that regrows while serving (row reads from weights on disk)\nis the memory a unified-memory GPU then cannot allocate. Setting it, or\nSuspendBelowMemFree, adds a privileged sidecar, multinode-memory-guard,\nto every member pod.\nA quantity of at least 1Mi, e.g. \"4Gi\". Omit the field to turn the\nflusher off: the API server rejects \"0\" and anything under 1Mi.",
+                  "maxLength": 32,
+                  "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "flushBelowMemFree must be a quantity of at least 1Mi; omit it to turn the flusher off",
+                      "rule": "isQuantity(self) \u0026\u0026 quantity(self).compareTo(quantity('1Mi')) \u003e= 0"
+                    }
+                  ]
+                },
+                "suspendBelowMemFree": {
+                  "description": "SuspendBelowMemFree suspends the group once when a member's MemFree\nstays below it for 10 seconds, even after a last page-cache drop: the\noperator sets spec.suspend to true and records a Warning event, so the\nmembers are deleted cleanly instead of starving the GPU allocator.\nSetting spec.suspend back to false starts the group again and re-arms\nthe guard. The guard is armed from the moment every member's runtime\ncontainer is running, so it also watches the weight load. Set it well\nabove the kernel's high watermark: a node with nothing left to reclaim\nstalls near that mark, and a lower floor fires too late.\nA floor above what the node can ever have free suspends the group\nshortly after every start.\nA quantity of at least 1Mi, e.g. \"8Gi\". Omit the field to turn the\nguard off: the API server rejects \"0\" and anything under 1Mi.",
+                  "maxLength": 32,
+                  "pattern": "^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "suspendBelowMemFree must be a quantity of at least 1Mi; omit it to turn the guard off",
+                      "rule": "isQuantity(self) \u0026\u0026 quantity(self).compareTo(quantity('1Mi')) \u003e= 0"
+                    }
                   ]
                 },
                 "sysctls": {
@@ -4223,14 +4418,14 @@
               ]
             },
             "rdmaResource": {
-              "description": "RDMAResource is an extended resource name advertised by an RDMA device\nplugin (e.g. rdma/rdma_shared_device_a). When set, every member requests\none and gets CAP_IPC_LOCK, which NCCL needs to pin registered memory.",
+              "description": "RDMAResource is an extended resource name advertised by an RDMA device\nplugin (e.g. rdma/rdma_shared_device_a). When set, every member requests\none and gets CAP_IPC_LOCK, which the runtime's RDMA stack needs to pin\nregistered memory (NCCL for vLLM, libibverbs for dluth).",
               "type": [
                 "string",
                 "null"
               ]
             },
             "rendezvousPort": {
-              "description": "RendezvousPort is the port rank 0 listens on for torch.distributed.\nDefaults to 29500.",
+              "description": "RendezvousPort is the port rank 0 listens on for the group's rendezvous\n(torch.distributed for vLLM, the TCP bootstrap for dluth).\nDefaults to 29500.",
               "format": "int32",
               "maximum": 65535,
               "minimum": 1024,
@@ -4252,6 +4447,408 @@
               "message": "members[0].fabric.address is required: it is the rendezvous address every other rank dials",
               "rule": "has(self.members[0].fabric) \u0026\u0026 has(self.members[0].fabric.address) \u0026\u0026 self.members[0].fabric.address.size() \u003e 0"
             }
+          ]
+        },
+        "networkIsolation": {
+          "additionalProperties": false,
+          "description": "NetworkIsolation controls the controller-managed NetworkPolicy for this\nInferenceService (and its Metal relay pod when in relay mode). When\nomitted, the operator's fleet default (--network-isolation-default-mode,\ndefault Disabled) applies. A cluster operator can also set a minimum\nmode floor (--network-isolation-min-mode) or disallow per-service peer\noverrides (--network-isolation-allow-service-overrides=false) so tenant\nspecs cannot weaken cluster-wide sandboxing.",
+          "properties": {
+            "additionalEgress": {
+              "description": "AdditionalEgress appends extra egress rules in Strict mode (for example\ntelemetry collectors or internal tool endpoints). Ignored when the\noperator disables per-service overrides or when the resolved mode is not\nStrict.",
+              "items": {
+                "additionalProperties": false,
+                "description": "NetworkPolicyEgressRule describes a particular set of traffic that is allowed out of pods\nmatched by a NetworkPolicySpec's podSelector. The traffic must match both ports and to.\nThis type is beta-level in 1.8",
+                "properties": {
+                  "ports": {
+                    "description": "ports is a list of destination ports for outgoing traffic.\nEach item in this list is combined using a logical OR. If this field is\nempty or missing, this rule matches all ports (traffic not restricted by port).\nIf this field is present and contains at least one item, then this rule allows\ntraffic only if the traffic matches at least one port in the list.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "NetworkPolicyPort describes a port to allow traffic on",
+                      "properties": {
+                        "endPort": {
+                          "description": "endPort indicates that the range of ports from port to endPort if set, inclusive,\nshould be allowed by the policy. This field cannot be defined if the port field\nis not defined or if the port field is defined as a named (string) port.\nThe endPort must be equal or greater than port.",
+                          "format": "int32",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "port": {
+                          "description": "port represents the port on the given protocol. This can either be a numerical or named\nport on a pod. If this field is not provided, this matches all port names and\nnumbers.\nIf present, only traffic on the specified protocol AND port will be matched.",
+                          "oneOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "x-kubernetes-int-or-string": true
+                        },
+                        "protocol": {
+                          "description": "protocol represents the protocol (TCP, UDP, or SCTP) which traffic must match.\nIf not specified, this field defaults to TCP.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "x-kubernetes-list-type": "atomic"
+                  },
+                  "to": {
+                    "description": "to is a list of destinations for outgoing traffic of pods selected for this rule.\nItems in this list are combined using a logical OR operation. If this field is\nempty or missing, this rule matches all destinations (traffic not restricted by\ndestination). If this field is present and contains at least one item, this rule\nallows traffic only if the traffic matches at least one item in the to list.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "NetworkPolicyPeer describes a peer to allow traffic to/from. Only certain combinations of\nfields are allowed",
+                      "properties": {
+                        "ipBlock": {
+                          "additionalProperties": false,
+                          "description": "ipBlock defines policy on a particular IPBlock. If this field is set then\nneither of the other fields can be.",
+                          "properties": {
+                            "cidr": {
+                              "description": "cidr is a string representing the IPBlock\nValid examples are \"192.168.1.0/24\" or \"2001:db8::/64\"",
+                              "type": "string"
+                            },
+                            "except": {
+                              "description": "except is a slice of CIDRs that should not be included within an IPBlock\nValid examples are \"192.168.1.0/24\" or \"2001:db8::/64\"\nExcept values will be rejected if they are outside the cidr range",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "x-kubernetes-list-type": "atomic"
+                            }
+                          },
+                          "required": [
+                            "cidr"
+                          ],
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "namespaceSelector": {
+                          "additionalProperties": false,
+                          "description": "namespaceSelector selects namespaces using cluster-scoped labels. This field follows\nstandard label selector semantics; if present but empty, it selects all namespaces.\n\nIf podSelector is also set, then the NetworkPolicyPeer as a whole selects\nthe pods matching podSelector in the namespaces selected by namespaceSelector.\nOtherwise it selects all pods in the namespaces selected by namespaceSelector.",
+                          "properties": {
+                            "matchExpressions": {
+                              "description": "matchExpressions is a list of label selector requirements. The requirements are ANDed.",
+                              "items": {
+                                "additionalProperties": false,
+                                "description": "A label selector requirement is a selector that contains values, a key, and an operator that\nrelates the key and values.",
+                                "properties": {
+                                  "key": {
+                                    "description": "key is the label key that the selector applies to.",
+                                    "type": "string"
+                                  },
+                                  "operator": {
+                                    "description": "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.",
+                                    "type": "string"
+                                  },
+                                  "values": {
+                                    "description": "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": [
+                                      "array",
+                                      "null"
+                                    ],
+                                    "x-kubernetes-list-type": "atomic"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "operator"
+                                ],
+                                "type": "object"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "x-kubernetes-list-type": "atomic"
+                            },
+                            "matchLabels": {
+                              "additionalProperties": {
+                                "type": "string"
+                              },
+                              "description": "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.",
+                              "type": [
+                                "object",
+                                "null"
+                              ]
+                            }
+                          },
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "x-kubernetes-map-type": "atomic"
+                        },
+                        "podSelector": {
+                          "additionalProperties": false,
+                          "description": "podSelector is a label selector which selects pods. This field follows standard label\nselector semantics; if present but empty, it selects all pods.\n\nIf namespaceSelector is also set, then the NetworkPolicyPeer as a whole selects\nthe pods matching podSelector in the Namespaces selected by NamespaceSelector.\nOtherwise it selects the pods matching podSelector in the policy's own namespace.",
+                          "properties": {
+                            "matchExpressions": {
+                              "description": "matchExpressions is a list of label selector requirements. The requirements are ANDed.",
+                              "items": {
+                                "additionalProperties": false,
+                                "description": "A label selector requirement is a selector that contains values, a key, and an operator that\nrelates the key and values.",
+                                "properties": {
+                                  "key": {
+                                    "description": "key is the label key that the selector applies to.",
+                                    "type": "string"
+                                  },
+                                  "operator": {
+                                    "description": "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.",
+                                    "type": "string"
+                                  },
+                                  "values": {
+                                    "description": "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": [
+                                      "array",
+                                      "null"
+                                    ],
+                                    "x-kubernetes-list-type": "atomic"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "operator"
+                                ],
+                                "type": "object"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "x-kubernetes-list-type": "atomic"
+                            },
+                            "matchLabels": {
+                              "additionalProperties": {
+                                "type": "string"
+                              },
+                              "description": "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.",
+                              "type": [
+                                "object",
+                                "null"
+                              ]
+                            }
+                          },
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "x-kubernetes-map-type": "atomic"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "x-kubernetes-list-type": "atomic"
+                  }
+                },
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "additionalIngress": {
+              "description": "AdditionalIngress appends extra allowed ingress peers on the serving\nport. Ignored when the operator disables per-service overrides\n(--network-isolation-allow-service-overrides=false) or when the resolved\nmode is Disabled.",
+              "items": {
+                "additionalProperties": false,
+                "description": "NetworkPolicyPeer describes a peer to allow traffic to/from. Only certain combinations of\nfields are allowed",
+                "properties": {
+                  "ipBlock": {
+                    "additionalProperties": false,
+                    "description": "ipBlock defines policy on a particular IPBlock. If this field is set then\nneither of the other fields can be.",
+                    "properties": {
+                      "cidr": {
+                        "description": "cidr is a string representing the IPBlock\nValid examples are \"192.168.1.0/24\" or \"2001:db8::/64\"",
+                        "type": "string"
+                      },
+                      "except": {
+                        "description": "except is a slice of CIDRs that should not be included within an IPBlock\nValid examples are \"192.168.1.0/24\" or \"2001:db8::/64\"\nExcept values will be rejected if they are outside the cidr range",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "x-kubernetes-list-type": "atomic"
+                      }
+                    },
+                    "required": [
+                      "cidr"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "namespaceSelector": {
+                    "additionalProperties": false,
+                    "description": "namespaceSelector selects namespaces using cluster-scoped labels. This field follows\nstandard label selector semantics; if present but empty, it selects all namespaces.\n\nIf podSelector is also set, then the NetworkPolicyPeer as a whole selects\nthe pods matching podSelector in the namespaces selected by namespaceSelector.\nOtherwise it selects all pods in the namespaces selected by namespaceSelector.",
+                    "properties": {
+                      "matchExpressions": {
+                        "description": "matchExpressions is a list of label selector requirements. The requirements are ANDed.",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A label selector requirement is a selector that contains values, a key, and an operator that\nrelates the key and values.",
+                          "properties": {
+                            "key": {
+                              "description": "key is the label key that the selector applies to.",
+                              "type": "string"
+                            },
+                            "operator": {
+                              "description": "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.",
+                              "type": "string"
+                            },
+                            "values": {
+                              "description": "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "x-kubernetes-list-type": "atomic"
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "operator"
+                          ],
+                          "type": "object"
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "x-kubernetes-list-type": "atomic"
+                      },
+                      "matchLabels": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.",
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "x-kubernetes-map-type": "atomic"
+                  },
+                  "podSelector": {
+                    "additionalProperties": false,
+                    "description": "podSelector is a label selector which selects pods. This field follows standard label\nselector semantics; if present but empty, it selects all pods.\n\nIf namespaceSelector is also set, then the NetworkPolicyPeer as a whole selects\nthe pods matching podSelector in the Namespaces selected by NamespaceSelector.\nOtherwise it selects the pods matching podSelector in the policy's own namespace.",
+                    "properties": {
+                      "matchExpressions": {
+                        "description": "matchExpressions is a list of label selector requirements. The requirements are ANDed.",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "A label selector requirement is a selector that contains values, a key, and an operator that\nrelates the key and values.",
+                          "properties": {
+                            "key": {
+                              "description": "key is the label key that the selector applies to.",
+                              "type": "string"
+                            },
+                            "operator": {
+                              "description": "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.",
+                              "type": "string"
+                            },
+                            "values": {
+                              "description": "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "x-kubernetes-list-type": "atomic"
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "operator"
+                          ],
+                          "type": "object"
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "x-kubernetes-list-type": "atomic"
+                      },
+                      "matchLabels": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.",
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "x-kubernetes-map-type": "atomic"
+                  }
+                },
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "mode": {
+              "description": "Mode overrides the operator's default network isolation mode, subject to\nthe operator's minimum-mode floor.",
+              "enum": [
+                "Strict",
+                "IngressOnly",
+                "Disabled"
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
           ]
         },
         "noKvOffload": {
@@ -5308,6 +5905,75 @@
             "null"
           ]
         },
+        "radianceConfig": {
+          "additionalProperties": false,
+          "description": "RadianceConfig configures the radiance runtime.\nOnly used when Runtime is \"radiance\".",
+          "properties": {
+            "additionalModels": {
+              "description": "AdditionalModels are further Models this Radiance process serves\nbeside spec.modelRef. Each Model's file is staged and mounted\nread-only, and LLMKube writes its path into the models: entry called\nName. Radiance loads a model when a request names it.",
+              "items": {
+                "additionalProperties": false,
+                "description": "RadianceModel is one extra model a Radiance process serves.",
+                "properties": {
+                  "file": {
+                    "description": "File picks which file of the Model is served, for a Model that stages\nseveral (spec.files): a name as staged. Empty serves the Model's\nprimary file.",
+                    "maxLength": 512,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "modelRef": {
+                    "description": "ModelRef names a Model in this namespace. Several entries may name the\nsame Model to serve different files of it.",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Name is the model id requests use: the key under models: in the\nrendered file. No ':': Radiance reserves it for base:adapter ids and\nrefuses such a name at startup.",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "modelRef",
+                  "name"
+                ],
+                "type": "object"
+              },
+              "maxItems": 8,
+              "type": [
+                "array",
+                "null"
+              ],
+              "x-kubernetes-list-map-keys": [
+                "name"
+              ],
+              "x-kubernetes-list-type": "map"
+            },
+            "config": {
+              "description": "Config is Radiance YAML (server, cards, memory, scheduler, defaults,\ngroups, models, ...), merged over the file LLMKube generates: mappings\nmerge key by key, any other value replaces the generated one.\nLLMKube owns server.port (the container port), server.host\n(spec.bindAddress) and the model of every entry it serves\n(spec.modelRef and each additionalModels name); setting them here is\nrejected. server.api-key is rejected too: keep the key in a Secret,\nexpose it through spec.env, and name that variable in\nserver.api-key-env. YAML anchors, aliases and merge keys (\u003c\u003c) are\nexpanded before the merge. The pod restarts when this changes:\nRadiance does not reload its config.",
+              "maxLength": 65536,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modelFile": {
+              "description": "ModelFile picks which file of spec.modelRef's Model is served, for a\nModel that stages several (spec.files): a name as staged, such as\n\"qwen3.8-27b-iq5r-v4.rad\". Empty serves the Model's primary file.",
+              "maxLength": 512,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "reasoningBudget": {
           "description": "ReasoningBudget caps the number of reasoning tokens the model is allowed to\nemit per response. Zero disables visible thinking output entirely; the model\nstill reasons internally but does not emit thinking tokens. Critical for\nproduction agentic workloads on thinking models (Qwen 3.6, GLM-5) where\nrunaway reasoning can burn compute.\nMaps to llama.cpp --reasoning-budget flag.",
           "format": "int32",
@@ -5465,7 +6131,7 @@
         },
         "rolloutPolicy": {
           "additionalProperties": false,
-          "description": "RolloutPolicy controls how deployment updates are applied. When waitForIdle\nis true, the controller will check backend slot idleness before updating\nthe Deployment pod-template. Idle detection support by runtime:\n  - llama.cpp: native /slots endpoint (default)\n  - vLLM: Prometheus metrics scrape (vllm:num_requests_running)\n  - TGI: Prometheus metrics scrape (tgi_batch_current_size)\n  - SGLang: Prometheus metrics scrape (sglang:num_running_reqs)\n  - generic: optional AnnotationIdleEndpoint annotation for custom probe",
+          "description": "RolloutPolicy controls how deployment updates are applied. When waitForIdle\nis true, the controller will check backend slot idleness before updating\nthe Deployment pod-template. Idle detection support by runtime:\n  - llama.cpp: native /slots endpoint (default)\n  - vLLM: Prometheus metrics scrape (vllm:num_requests_running)\n  - TGI: Prometheus metrics scrape (tgi_batch_current_size)\n  - SGLang: Prometheus metrics scrape (sglang:num_running_reqs)\n  - radiance: Prometheus metrics scrape (vllm:num_requests_running)\n  - dluth: native /idle endpoint (200 idle, 503 busy)\n  - generic: optional AnnotationIdleEndpoint annotation for custom probe",
           "properties": {
             "force": {
               "description": "Force bypasses the idle check and proceeds with the rollout immediately.\nWhen true, WaitForIdle is ignored. Useful for emergency rollouts or when\nslots are stuck in a non-idle state.",
@@ -5495,7 +6161,7 @@
               ]
             },
             "waitForIdle": {
-              "description": "WaitForIdle indicates whether to wait for all backend slots to report idle\nbefore applying a Deployment pod-template update. When true, the controller\nprobes each replica and defers the rollout until all replicas are idle or the\nidleTimeoutSeconds expires. Idle detection is runtime-specific: llama.cpp uses\n/slots, vLLM/TGI/SGLang scrape Prometheus gauges, and generic runtimes may set\nAnnotationIdleEndpoint for a custom HTTP probe. Runtimes without idle detection\nsupport proceed immediately with ReasonIdleCheckUnsupported.",
+              "description": "WaitForIdle indicates whether to wait for all backend slots to report idle\nbefore applying a Deployment pod-template update. When true, the controller\nprobes each replica and defers the rollout until all replicas are idle or the\nidleTimeoutSeconds expires. Idle detection is runtime-specific: llama.cpp uses\n/slots, vLLM/TGI/SGLang scrape Prometheus gauges, dluth probes /idle, and\ngeneric runtimes may set AnnotationIdleEndpoint for a custom HTTP probe.\nRuntimes without idle detection support proceed immediately with\nReasonIdleCheckUnsupported.",
               "type": [
                 "boolean",
                 "null"
@@ -5547,7 +6213,7 @@
           ]
         },
         "runtime": {
-          "description": "Runtime selects the inference server backend.\nUnset: in-cluster, the same as \"llamacpp\"; on the metal-agent, the\nagent's --runtime flag (llama-server unless configured otherwise).\n\"llamacpp\": llama.cpp server with auto-generated args and /health probes.\n\"llamacpp-router\": llama.cpp server in router mode for multi-model dynamic loading.\n\"generic\": user-provided container with custom command, args, env, and probes.\n\"personaplex\": NVIDIA PersonaPlex (Moshi) speech-to-speech server.\n\"vllm\": vLLM OpenAI-compatible server with PagedAttention.\n\"tgi\": HuggingFace Text Generation Inference server.\n\"sglang\": SGLang OpenAI-compatible server with RadixAttention prefix caching.\nMetal-agent only (the Model must set hardware.accelerator: metal):\n\"mlx-server\", \"omlx\", \"vllm-swift\", \"ollama\", \"tensorfold\" (TensorFold,\nexact speculative decoding on MLX; serves an MLX model directory). The\nagent must have the matching binary configured.\nNo schema default: an unset value must reach the metal-agent as empty so\nits --runtime flag applies (#525).",
+          "description": "Runtime selects the inference server backend.\nUnset: in-cluster, the same as \"llamacpp\"; on the metal-agent, the\nagent's --runtime flag (llama-server unless configured otherwise).\n\"llamacpp\": llama.cpp server with auto-generated args and /health probes.\n\"llamacpp-router\": llama.cpp server in router mode for multi-model dynamic loading.\n\"generic\": user-provided container with custom command, args, env, and probes.\n\"personaplex\": NVIDIA PersonaPlex (Moshi) speech-to-speech server.\n\"vllm\": vLLM OpenAI-compatible server with PagedAttention.\n\"tgi\": HuggingFace Text Generation Inference server.\n\"sglang\": SGLang OpenAI-compatible server with RadixAttention prefix caching.\n\"radiance\": Radiance AMD GPU server (ROCm/HIP) serving .rad files; needs spec.image, configured through spec.radianceConfig.\n\"dluth\": Dlúth AOT-kernel CUDA engine (github.com/defilantech/dluth), OpenAI-compatible;\nsingle-node or multi-node on NVIDIA GB10, configured through spec.dluthConfig.\nMetal-agent only (the Model must set hardware.accelerator: metal):\n\"mlx-server\", \"omlx\", \"vllm-swift\", \"ollama\", \"tensorfold\" (TensorFold,\nexact speculative decoding on MLX; serves an MLX model directory). The\nagent must have the matching binary configured.\nNo schema default: an unset value must reach the metal-agent as empty so\nits --runtime flag applies (#525).",
           "enum": [
             "llamacpp",
             "llamacpp-router",
@@ -5555,12 +6221,14 @@
             "vllm",
             "tgi",
             "sglang",
+            "radiance",
             "generic",
             "mlx-server",
             "omlx",
             "vllm-swift",
             "ollama",
-            "tensorfold"
+            "tensorfold",
+            "dluth"
           ],
           "type": [
             "string",
@@ -5569,6 +6237,15 @@
         },
         "runtimeClassName": {
           "description": "RuntimeClassName selects a Kubernetes RuntimeClass for the inference Pod.\nMost commonly set to \"nvidia\" on clusters where the NVIDIA Container\nRuntime is not configured as the cluster default. Without it, GPU pods\nschedule onto the GPU node but never get the device files bind-mounted,\nand the container fails at runtime with \"no CUDA-capable device is\ndetected\". Maps directly to PodSpec.RuntimeClassName.\n\nMost clusters running the NVIDIA GPU Operator with the default toolkit\nenv do not need this set; it is a safety hatch for clusters where the\nruntime configuration is non-default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schedulerName": {
+          "description": "SchedulerName names the scheduler that places the inference Pods, in the\nsame form as a Pod's spec.schedulerName (for example \"kai-scheduler\");\nunset leaves the default scheduler in charge. A non-empty value must be a\nDNS-1123 subdomain, which is stricter than the API server's own rule for\na Pod: it accepts any string there and leaves a Pod whose scheduler does\nnot exist Pending, so the check fails on the InferenceService instead.\n\nIt is set on the serving Pod template, so spec.multiNode member Pods\ncarry it too; each member is pinned to its node with spec.nodeName,\nwhich bypasses the scheduler. The model prefetch and file-listing Jobs,\nthe ModelRouter proxy and the metal relay Deployment stay on the default\nscheduler, and a Metal service's inference process runs outside any Pod.",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
           "type": [
             "string",
             "null"
@@ -6163,7 +6840,7 @@
               ]
             },
             "toolCallParser": {
-              "description": "Agentic glue\nToolCallParser selects the tool-call extraction format. For foreman\ntool-loop workloads. Maps to SGLang --tool-call-parser flag.\n\nglm and glm45 both select the GLM-4.5/4.7 MoE detector; SGLang\nv0.5.15.post1 also logs a deprecation warning for a passed glm45 and\nrewrites it to glm (server_args.py), so either spelling works. qwen3 and\nfunctionary are kept for objects written against earlier LLMKube\nreleases: no SGLang release checked registers either, so the server\nexits at startup with an invalid-choice error, and SGLangSpecValid\nreports them with reason ToolCallParserUnsupported. qwen25 covers Qwen3\nmodels; qwen3_coder covers Qwen3-Coder and Qwen3.5 or newer.",
+              "description": "Agentic glue\nToolCallParser selects the tool-call extraction format. For agentic\ntool-loop workloads. Maps to SGLang --tool-call-parser flag.\n\nglm and glm45 both select the GLM-4.5/4.7 MoE detector; SGLang\nv0.5.15.post1 also logs a deprecation warning for a passed glm45 and\nrewrites it to glm (server_args.py), so either spelling works. qwen3 and\nfunctionary are kept for objects written against earlier LLMKube\nreleases: no SGLang release checked registers either, so the server\nexits at startup with an invalid-choice error, and SGLangSpecValid\nreports them with reason ToolCallParserUnsupported. qwen25 covers Qwen3\nmodels; qwen3_coder covers Qwen3-Coder and Qwen3.5 or newer.",
               "enum": [
                 "llama3",
                 "qwen3",
@@ -6268,7 +6945,7 @@
         },
         "speculativeDecoding": {
           "additionalProperties": false,
-          "description": "SpeculativeDecoding configures speculative decoding for the llama.cpp\nruntime using MTP (Multi-Token Prediction) or draft-model decoding.\nMaps to llama.cpp --spec-type and --spec-draft-n-max flags. Only the\n\"llamacpp\" runtime supports this field; other runtimes must not set it.",
+          "description": "SpeculativeDecoding configures speculative decoding for the llama.cpp\nruntime using MTP (Multi-Token Prediction) or draft-model decoding.\nMaps to llama.cpp --spec-type and --spec-draft-n-max flags. The\n\"tensorfold\" and \"dluth\" runtimes read only draftModelRef (with a draft\ntype such as draft-dflash): the operator stages that Model and passes\nits directory to --drafter (tensorfold) or --draft (dluth); draftModel\nand numSpeculativeTokens are not used there.\nOther runtimes must not set it.",
           "properties": {
             "draftModel": {
               "description": "DraftModel names a file already present in the target model's spec.files\nthat holds the draft weights (e.g. the dflash-kquant.gguf companion\ndrafter Meta ships next to the main GGUF for Muse Glimmer). The operator\nresolves its staged in-container path the same way it does for\nModel.mmproj and passes it to llama.cpp as -md, so the manifest never\nhas to name a content-hash cache directory that is unknowable before the\nfirst reconcile and moves whenever the file set changes (#1495).\n\nUse DraftModel when the drafter is a companion file in the same Model and\nDraftModelRef when it is a separate Model CR; the two are mutually\nexclusive.",
@@ -6375,6 +7052,30 @@
             "null"
           ]
         },
+        "tensorFoldConfig": {
+          "additionalProperties": false,
+          "description": "TensorFoldConfig holds configuration for the TensorFold runtime on GPU\nnodes. Only used when Runtime is \"tensorfold\" and the Model is not a\nMetal Model (those are served by the metal-agent).",
+          "properties": {
+            "dropPageCacheBeforeBoot": {
+              "description": "DropPageCacheBeforeBoot syncs and drops the node's page cache after the\npod has staged its weights and right before the engine starts. On a GPU\nthat shares host memory, staged weights stay in the page cache, which\nCUDA's free memory does not count, so the engine can refuse a start on a\nnode with plenty available but little free. It adds one privileged init\ncontainer (the namespace's Pod Security level must allow privileged\npods), and the drop is node-wide, as with\nspec.multiNode.memory.dropPageCacheBeforeBoot.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "unifiedMemory": {
+              "description": "UnifiedMemory says the GPU shares host memory (DGX Spark, GB10). There\nthe pod's memory limit does not bound CUDA allocations, so the operator\ncaps the engine itself: TENSORFOLD_CUDA_MEMORY_LIMIT_GB is set to the\npod's memory limit less a tenth of it (at least 4 GiB), in whole GiB.\nLeave it unset on a discrete GPU, where the pod's memory is host RAM and\nsays nothing about the card. A TENSORFOLD_CUDA_MEMORY_LIMIT_GB entry in\nspec.env wins over the derived value.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "tensorOverrides": {
           "description": "TensorOverrides provides fine-grained tensor placement overrides for power users.\nEach entry specifies a tensor name and target device (e.g., \"exps=CPU\", \"token_embd=CUDA0\").\nMaps to llama.cpp --override-tensor flag (one flag per entry).",
           "items": {
@@ -6382,6 +7083,16 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "terminationGracePeriodSeconds": {
+          "description": "TerminationGracePeriodSeconds is how long the kubelet waits after SIGTERM\nbefore it kills the inference container. Unset keeps the Kubernetes\ndefault of 30 and renders nothing, so an operator upgrade rolls no Pods.\nA stopping Pod holds its GPU, so a Recreate rollout or a ModelPool swap\nwaits for it; keep the pool's spec.swapBudget longer than this.\n\nIt is set on the serving Pod template, so spec.multiNode member Pods\ncarry it too. It has no effect on a Metal service.",
+          "format": "int64",
+          "maximum": 3600,
+          "minimum": 1,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -6951,20 +7662,52 @@
           "rule": "!has(self.multiNode) || !has(self.replicas) || self.replicas \u003c= 1"
         },
         {
-          "message": "multiNode is supported for runtime vllm in this release",
-          "rule": "!has(self.multiNode) || (has(self.runtime) \u0026\u0026 self.runtime == 'vllm')"
+          "message": "multiNode is supported for runtime vllm and dluth in this release",
+          "rule": "!has(self.multiNode) || (has(self.runtime) \u0026\u0026 self.runtime in ['vllm','dluth'])"
         },
         {
           "message": "stageModel and skipModelInit cannot both be true: one asks the operator to stage the Model, the other declines staging",
           "rule": "!(has(self.stageModel) \u0026\u0026 self.stageModel \u0026\u0026 has(self.skipModelInit) \u0026\u0026 self.skipModelInit)"
         },
         {
-          "message": "endpoint.apiKeySecretRef is supported for runtime vllm and sglang in this release",
-          "rule": "!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef) || (has(self.runtime) \u0026\u0026 self.runtime in ['vllm','sglang'])"
+          "message": "endpoint.apiKeySecretRef is supported for runtime vllm, sglang and dluth in this release",
+          "rule": "!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef) || (has(self.runtime) \u0026\u0026 self.runtime in ['vllm','sglang','dluth'])"
         },
         {
           "message": "with spec.command set, LLMKube cannot configure SGLang endpoint authentication; drop spec.command, or remove endpoint.apiKeySecretRef and configure authentication in your custom command",
           "rule": "!has(self.endpoint) || !has(self.endpoint.apiKeySecretRef) || !has(self.runtime) || self.runtime != 'sglang' || !has(self.command) || self.command.size() == 0"
+        },
+        {
+          "message": "tensorFoldConfig is only used with runtime tensorfold",
+          "rule": "!has(self.tensorFoldConfig) || (has(self.runtime) \u0026\u0026 self.runtime == 'tensorfold')"
+        },
+        {
+          "message": "dluthConfig is only used with runtime dluth",
+          "rule": "!has(self.dluthConfig) || (has(self.runtime) \u0026\u0026 self.runtime == 'dluth')"
+        },
+        {
+          "message": "tensorFoldConfig.unifiedMemory needs resources.memory or resources.hostMemory: the engine's CUDA cap is derived from the pod's memory limit",
+          "rule": "!has(self.tensorFoldConfig) || !has(self.tensorFoldConfig.unifiedMemory) || !self.tensorFoldConfig.unifiedMemory || (has(self.resources) \u0026\u0026 (has(self.resources.memory) || has(self.resources.hostMemory)))"
+        },
+        {
+          "message": "spec.radianceConfig is only used with runtime radiance",
+          "rule": "!has(self.radianceConfig) || (has(self.runtime) \u0026\u0026 self.runtime == 'radiance')"
+        },
+        {
+          "message": "runtime radiance takes no command-line options besides --config, which LLMKube sets; put settings in spec.radianceConfig.config",
+          "rule": "!has(self.runtime) || self.runtime != 'radiance' || ((!has(self.extraArgs) || size(self.extraArgs) == 0) \u0026\u0026 (!has(self.args) || size(self.args) == 0))"
+        },
+        {
+          "message": "runtime radiance needs spec.image: LLMKube ships no default Radiance image",
+          "rule": "!has(self.runtime) || self.runtime != 'radiance' || (has(self.image) \u0026\u0026 size(self.image) \u003e 0)"
+        },
+        {
+          "message": "runtime radiance needs LLMKube to stage the .rad file; remove spec.skipModelInit",
+          "rule": "!has(self.runtime) || self.runtime != 'radiance' || !has(self.skipModelInit) || !self.skipModelInit"
+        },
+        {
+          "message": "spec.radianceConfig.additionalModels names must differ from spec.modelRef, the id of the primary model",
+          "rule": "!has(self.radianceConfig) || !has(self.radianceConfig.additionalModels) || self.radianceConfig.additionalModels.all(m, m.name != self.modelRef)"
         }
       ]
     },
