@@ -21,6 +21,15 @@
     "spec": {
       "additionalProperties": false,
       "properties": {
+        "activeDeadlineSeconds": {
+          "format": "int64",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "affinity": {
           "additionalProperties": false,
           "properties": {
@@ -936,6 +945,49 @@
                 "null"
               ]
             },
+            "disk": {
+              "additionalProperties": false,
+              "properties": {
+                "bootActive": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "noRecovery": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "stateSlots": {
+                  "maximum": 3,
+                  "minimum": 1,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ],
+              "x-kubernetes-validations": [
+                {
+                  "message": "stateSlots requires bootActive",
+                  "rule": "!has(self.stateSlots) || (has(self.bootActive) \u0026\u0026 self.bootActive)"
+                },
+                {
+                  "message": "noRecovery requires bootActive",
+                  "rule": "!has(self.noRecovery) || !self.noRecovery || (has(self.bootActive) \u0026\u0026 self.bootActive)"
+                },
+                {
+                  "message": "noRecovery requires stateSlots to be 1, because one slot leaves no room for the upgrade transition image",
+                  "rule": "!has(self.noRecovery) || !self.noRecovery || (has(self.stateSlots) \u0026\u0026 self.stateSlots == 1)"
+                }
+              ]
+            },
             "diskSize": {
               "type": [
                 "string",
@@ -996,6 +1048,12 @@
                 "null"
               ]
             },
+            "rootfsVolume": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "uki": {
               "additionalProperties": false,
               "properties": {
@@ -1045,6 +1103,12 @@
           "type": [
             "object",
             "null"
+          ],
+          "x-kubernetes-validations": [
+            {
+              "message": "disk.bootActive requires at least one of cloudImage, azureImage or gceImage",
+              "rule": "!has(self.disk) || !has(self.disk.bootActive) || !self.disk.bootActive || (has(self.cloudImage) \u0026\u0026 self.cloudImage) || (has(self.azureImage) \u0026\u0026 self.azureImage) || (has(self.gceImage) \u0026\u0026 self.gceImage)"
+            }
           ]
         },
         "exporters": {
@@ -1197,6 +1261,129 @@
               "podReplacementPolicy": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "scheduling": {
+                "additionalProperties": false,
+                "properties": {
+                  "disruptionMode": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "all": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "single": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "resourceClaims": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "resourceClaimName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "resourceClaimTemplateName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "x-kubernetes-list-map-keys": [
+                      "name"
+                    ],
+                    "x-kubernetes-list-type": "map"
+                  },
+                  "schedulingConstraints": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "topology": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "key"
+                          ],
+                          "type": "object"
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "x-kubernetes-list-type": "atomic"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "schedulingPolicy": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "basic": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "gang": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "minCount": {
+                            "format": "int32",
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -2538,6 +2725,12 @@
                                           ],
                                           "x-kubernetes-int-or-string": true
                                         },
+                                        "protocol": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
                                         "scheme": {
                                           "type": [
                                             "string",
@@ -2675,6 +2868,12 @@
                                           ],
                                           "x-kubernetes-int-or-string": true
                                         },
+                                        "protocol": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
                                         "scheme": {
                                           "type": [
                                             "string",
@@ -2785,6 +2984,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -2853,6 +3058,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -3024,6 +3235,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -3092,6 +3309,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -3547,6 +3770,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -3615,6 +3844,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -3761,6 +3996,16 @@
                               "items": {
                                 "additionalProperties": false,
                                 "properties": {
+                                  "bindMountOptions": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": [
+                                      "array",
+                                      "null"
+                                    ],
+                                    "x-kubernetes-list-type": "set"
+                                  },
                                   "mountPath": {
                                     "type": "string"
                                   },
@@ -4257,6 +4502,12 @@
                                           ],
                                           "x-kubernetes-int-or-string": true
                                         },
+                                        "protocol": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
                                         "scheme": {
                                           "type": [
                                             "string",
@@ -4394,6 +4645,12 @@
                                           ],
                                           "x-kubernetes-int-or-string": true
                                         },
+                                        "protocol": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
                                         "scheme": {
                                           "type": [
                                             "string",
@@ -4504,6 +4761,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -4572,6 +4835,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -4743,6 +5012,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -4811,6 +5086,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -5266,6 +5547,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -5334,6 +5621,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -5486,6 +5779,16 @@
                               "items": {
                                 "additionalProperties": false,
                                 "properties": {
+                                  "bindMountOptions": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": [
+                                      "array",
+                                      "null"
+                                    ],
+                                    "x-kubernetes-list-type": "set"
+                                  },
                                   "mountPath": {
                                     "type": "string"
                                   },
@@ -5549,6 +5852,34 @@
                             "name"
                           ],
                           "type": "object"
+                        },
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "x-kubernetes-list-map-keys": [
+                          "name"
+                        ],
+                        "x-kubernetes-list-type": "map"
+                      },
+                      "evictionResponders": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "priority": {
+                              "format": "int32",
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "priority"
+                          ],
+                          "type": "object",
+                          "x-kubernetes-map-type": "atomic"
                         },
                         "type": [
                           "array",
@@ -6011,6 +6342,12 @@
                                           ],
                                           "x-kubernetes-int-or-string": true
                                         },
+                                        "protocol": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
                                         "scheme": {
                                           "type": [
                                             "string",
@@ -6148,6 +6485,12 @@
                                           ],
                                           "x-kubernetes-int-or-string": true
                                         },
+                                        "protocol": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
                                         "scheme": {
                                           "type": [
                                             "string",
@@ -6258,6 +6601,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -6326,6 +6675,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -6497,6 +6852,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -6565,6 +6926,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -7020,6 +7387,12 @@
                                 "grpc": {
                                   "additionalProperties": false,
                                   "properties": {
+                                    "mode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "port": {
                                       "format": "int32",
                                       "type": "integer"
@@ -7088,6 +7461,12 @@
                                         }
                                       ],
                                       "x-kubernetes-int-or-string": true
+                                    },
+                                    "protocol": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "scheme": {
                                       "type": [
@@ -7234,6 +7613,16 @@
                               "items": {
                                 "additionalProperties": false,
                                 "properties": {
+                                  "bindMountOptions": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": [
+                                      "array",
+                                      "null"
+                                    ],
+                                    "x-kubernetes-list-type": "set"
+                                  },
                                   "mountPath": {
                                     "type": "string"
                                   },
@@ -8168,6 +8557,13 @@
                                     "null"
                                   ]
                                 },
+                                "defaultUser": {
+                                  "format": "int64",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
                                 "items": {
                                   "items": {
                                     "additionalProperties": false,
@@ -8184,6 +8580,13 @@
                                       },
                                       "path": {
                                         "type": "string"
+                                      },
+                                      "user": {
+                                        "format": "int64",
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -8281,6 +8684,13 @@
                                     "null"
                                   ]
                                 },
+                                "defaultUser": {
+                                  "format": "int64",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
                                 "items": {
                                   "items": {
                                     "additionalProperties": false,
@@ -8353,6 +8763,13 @@
                                           "null"
                                         ],
                                         "x-kubernetes-map-type": "atomic"
+                                      },
+                                      "user": {
+                                        "format": "int64",
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -8378,6 +8795,13 @@
                                 "medium": {
                                   "type": [
                                     "string",
+                                    "null"
+                                  ]
+                                },
+                                "mode": {
+                                  "format": "int32",
+                                  "type": [
+                                    "integer",
                                     "null"
                                   ]
                                 },
@@ -9068,6 +9492,13 @@
                                     "null"
                                   ]
                                 },
+                                "defaultUser": {
+                                  "format": "int64",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
                                 "sources": {
                                   "items": {
                                     "additionalProperties": false,
@@ -9147,6 +9578,13 @@
                                               "string",
                                               "null"
                                             ]
+                                          },
+                                          "user": {
+                                            "format": "int64",
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -9176,6 +9614,13 @@
                                                 },
                                                 "path": {
                                                   "type": "string"
+                                                },
+                                                "user": {
+                                                  "format": "int64",
+                                                  "type": [
+                                                    "integer",
+                                                    "null"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -9285,6 +9730,13 @@
                                                     "null"
                                                   ],
                                                   "x-kubernetes-map-type": "atomic"
+                                                },
+                                                "user": {
+                                                  "format": "int64",
+                                                  "type": [
+                                                    "integer",
+                                                    "null"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -9338,6 +9790,13 @@
                                           "signerName": {
                                             "type": "string"
                                           },
+                                          "user": {
+                                            "format": "int64",
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ]
+                                          },
                                           "userAnnotations": {
                                             "additionalProperties": {
                                               "type": "string"
@@ -9376,6 +9835,13 @@
                                                 },
                                                 "path": {
                                                   "type": "string"
+                                                },
+                                                "user": {
+                                                  "format": "int64",
+                                                  "type": [
+                                                    "integer",
+                                                    "null"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -9428,6 +9894,13 @@
                                           },
                                           "path": {
                                             "type": "string"
+                                          },
+                                          "user": {
+                                            "format": "int64",
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -9657,6 +10130,13 @@
                                     "null"
                                   ]
                                 },
+                                "defaultUser": {
+                                  "format": "int64",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
                                 "items": {
                                   "items": {
                                     "additionalProperties": false,
@@ -9673,6 +10153,13 @@
                                       },
                                       "path": {
                                         "type": "string"
+                                      },
+                                      "user": {
+                                        "format": "int64",
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -10044,10 +10531,8 @@
               "additionalProperties": false,
               "properties": {
                 "baseImage": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "fips": {
                   "type": [
@@ -10090,6 +10575,7 @@
                 }
               },
               "required": [
+                "baseImage",
                 "version"
               ],
               "type": [
@@ -10209,6 +10695,12 @@
               ]
             },
             "ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "storageVolume": {
               "type": [
                 "string",
                 "null"
@@ -10597,6 +11089,12 @@
                             ],
                             "x-kubernetes-int-or-string": true
                           },
+                          "protocol": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "scheme": {
                             "type": [
                               "string",
@@ -10734,6 +11232,12 @@
                             ],
                             "x-kubernetes-int-or-string": true
                           },
+                          "protocol": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "scheme": {
                             "type": [
                               "string",
@@ -10844,6 +11348,12 @@
                   "grpc": {
                     "additionalProperties": false,
                     "properties": {
+                      "mode": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "port": {
                         "format": "int32",
                         "type": "integer"
@@ -10912,6 +11422,12 @@
                           }
                         ],
                         "x-kubernetes-int-or-string": true
+                      },
+                      "protocol": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "scheme": {
                         "type": [
@@ -11083,6 +11599,12 @@
                   "grpc": {
                     "additionalProperties": false,
                     "properties": {
+                      "mode": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "port": {
                         "format": "int32",
                         "type": "integer"
@@ -11151,6 +11673,12 @@
                           }
                         ],
                         "x-kubernetes-int-or-string": true
+                      },
+                      "protocol": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "scheme": {
                         "type": [
@@ -11606,6 +12134,12 @@
                   "grpc": {
                     "additionalProperties": false,
                     "properties": {
+                      "mode": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "port": {
                         "format": "int32",
                         "type": "integer"
@@ -11674,6 +12208,12 @@
                           }
                         ],
                         "x-kubernetes-int-or-string": true
+                      },
+                      "protocol": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "scheme": {
                         "type": [
@@ -11820,6 +12360,16 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "bindMountOptions": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "x-kubernetes-list-type": "set"
+                    },
                     "mountPath": {
                       "type": "string"
                     },
@@ -12055,6 +12605,79 @@
                 "null"
               ]
             },
+            "buildah": {
+              "additionalProperties": false,
+              "properties": {
+                "claims": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "request": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "x-kubernetes-list-map-keys": [
+                    "name"
+                  ],
+                  "x-kubernetes-list-type": "map"
+                },
+                "limits": {
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ],
+                    "x-kubernetes-int-or-string": true
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "requests": {
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ],
+                    "x-kubernetes-int-or-string": true
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "cloudImage": {
               "additionalProperties": false,
               "properties": {
@@ -12129,6 +12752,79 @@
               ]
             },
             "gceImage": {
+              "additionalProperties": false,
+              "properties": {
+                "claims": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "request": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "x-kubernetes-list-map-keys": [
+                    "name"
+                  ],
+                  "x-kubernetes-list-type": "map"
+                },
+                "limits": {
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ],
+                    "x-kubernetes-int-or-string": true
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "requests": {
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ],
+                    "x-kubernetes-int-or-string": true
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "imageExtractor": {
               "additionalProperties": false,
               "properties": {
                 "claims": {
@@ -12961,6 +13657,13 @@
                       "null"
                     ]
                   },
+                  "defaultUser": {
+                    "format": "int64",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
                   "items": {
                     "items": {
                       "additionalProperties": false,
@@ -12977,6 +13680,13 @@
                         },
                         "path": {
                           "type": "string"
+                        },
+                        "user": {
+                          "format": "int64",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -13074,6 +13784,13 @@
                       "null"
                     ]
                   },
+                  "defaultUser": {
+                    "format": "int64",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
                   "items": {
                     "items": {
                       "additionalProperties": false,
@@ -13146,6 +13863,13 @@
                             "null"
                           ],
                           "x-kubernetes-map-type": "atomic"
+                        },
+                        "user": {
+                          "format": "int64",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -13171,6 +13895,13 @@
                   "medium": {
                     "type": [
                       "string",
+                      "null"
+                    ]
+                  },
+                  "mode": {
+                    "format": "int32",
+                    "type": [
+                      "integer",
                       "null"
                     ]
                   },
@@ -13861,6 +14592,13 @@
                       "null"
                     ]
                   },
+                  "defaultUser": {
+                    "format": "int64",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
                   "sources": {
                     "items": {
                       "additionalProperties": false,
@@ -13940,6 +14678,13 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "user": {
+                              "format": "int64",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -13969,6 +14714,13 @@
                                   },
                                   "path": {
                                     "type": "string"
+                                  },
+                                  "user": {
+                                    "format": "int64",
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -14078,6 +14830,13 @@
                                       "null"
                                     ],
                                     "x-kubernetes-map-type": "atomic"
+                                  },
+                                  "user": {
+                                    "format": "int64",
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -14131,6 +14890,13 @@
                             "signerName": {
                               "type": "string"
                             },
+                            "user": {
+                              "format": "int64",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
                             "userAnnotations": {
                               "additionalProperties": {
                                 "type": "string"
@@ -14169,6 +14935,13 @@
                                   },
                                   "path": {
                                     "type": "string"
+                                  },
+                                  "user": {
+                                    "format": "int64",
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -14221,6 +14994,13 @@
                             },
                             "path": {
                               "type": "string"
+                            },
+                            "user": {
+                              "format": "int64",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -14450,6 +15230,13 @@
                       "null"
                     ]
                   },
+                  "defaultUser": {
+                    "format": "int64",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
                   "items": {
                     "items": {
                       "additionalProperties": false,
@@ -14466,6 +15253,13 @@
                         },
                         "path": {
                           "type": "string"
+                        },
+                        "user": {
+                          "format": "int64",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
