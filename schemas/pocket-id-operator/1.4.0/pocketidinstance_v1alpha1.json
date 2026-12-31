@@ -3139,6 +3139,16 @@
           "additionalProperties": false,
           "description": "Private or reserved destinations Pocket-ID may reach when fetching URLs, per feature.",
           "properties": {
+            "applicationImage": {
+              "description": "Application image downloads from ui.assets URLs.\nSets OUTBOUND_ALLOWED_HOSTS_APPLICATION_IMAGE.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "backchannelLogout": {
               "description": "Back-channel logout requests. Pocket-ID defaults to private,loopback.\nSets OUTBOUND_ALLOWED_HOSTS_BACKCHANNEL_LOGOUT. See https://pocket-id.org/docs/configuration/environment-variables.",
               "items": {
@@ -3678,6 +3688,14 @@
           "description": "Pod template to merge with the operator-built pod spec. Operator-managed fields including the pocket-id container always take precedence.",
           "x-kubernetes-preserve-unknown-fields": true
         },
+        "previousAppUrl": {
+          "description": "Old public URL of Pocket-ID while moving to a new domain, so existing passkeys keep working. Must be an HTTPS URL without a port or path.\nPocket-ID remains exposed on this URL through the operator's HTTPRoute, unless spec.route.hostnames is set without it.\nSets PREVIOUS_APP_URL.",
+          "pattern": "^https://[^/:]+/?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "rateLimitingDisabled": {
           "description": "Disable rate limiting. Pocket-ID's rate limits are permissive enough for the operator, so keeping them is recommended.\nSets DISABLE_RATE_LIMITING. See https://pocket-id.org/docs/configuration/environment-variables.",
           "type": [
@@ -3911,9 +3929,9 @@
         },
         "replicas": {
           "default": 1,
-          "description": "Number of Pocket-ID pods. Above 1, the operator sets HA_ENABLED=true, which needs a PostgreSQL databaseUrl and the database, s3 or shared-filesystem fileBackend.\nTurning HA_ENABLED on or off stops every pod first, since pods with and without it can't run side by side.",
+          "description": "Number of Pocket-ID pods. Set to 0 to stop a managed instance. Above 1, the operator sets HA_ENABLED=true, which needs a PostgreSQL databaseUrl and the database, s3 or shared-filesystem fileBackend.\nTurning HA_ENABLED on or off stops every pod first, since pods with and without it can't run side by side.",
           "format": "int32",
-          "minimum": 1,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -4019,7 +4037,7 @@
               "type": "boolean"
             },
             "hostnames": {
-              "description": "Hostnames for the route.\nAutomatically set to the hostname from spec.appUrl if not specified.",
+              "description": "Hostnames for the route.\nAutomatically set to the hostnames from spec.appUrl and spec.previousAppUrl if not specified.",
               "items": {
                 "description": "Hostname is the fully qualified domain name of a network host. This matches\nthe RFC 1123 definition of a hostname with 2 notable exceptions:\n\n 1. IPs are not allowed.\n 2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard\n    label must appear by itself as the first label.\n\nHostname can be \"precise\" which is a domain name without the terminating\ndot of a network host (e.g. \"foo.example.com\") or \"wildcard\", which is a\ndomain name prefixed with a single wildcard label (e.g. `*.example.com`).\n\nNote that as per RFC1035 and RFC1123, a *label* must consist of lower case\nalphanumeric characters or '-', and must start and end with an alphanumeric\ncharacter. No other punctuation is allowed.",
                 "maxLength": 253,
@@ -5167,6 +5185,258 @@
               ],
               "x-kubernetes-preserve-unknown-fields": true
             },
+            "assets": {
+              "additionalProperties": false,
+              "description": "Branding assets (Pocket ID 3.1+). External instances support only URLs.\nManaged instances with uiConfigDisabled support only file paths.",
+              "properties": {
+                "backgroundImage": {
+                  "additionalProperties": false,
+                  "description": "UIImage sets one application image.",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path inside the Pocket ID container. Locks the image in the UI.\nSets the image's environment variable, such as LOGO_LIGHT_PATH for logoLight.",
+                      "pattern": "^/.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "description": "HTTP(S) URL downloaded by Pocket ID. The URL is sent to Pocket ID only when it's changed.",
+                      "pattern": "^https?://[^/\\s?#]+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "set exactly one of url or filePath",
+                      "rule": "has(self.url) != has(self.filePath)"
+                    }
+                  ]
+                },
+                "defaultProfilePicture": {
+                  "additionalProperties": false,
+                  "description": "UIImage sets one application image.",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path inside the Pocket ID container. Locks the image in the UI.\nSets the image's environment variable, such as LOGO_LIGHT_PATH for logoLight.",
+                      "pattern": "^/.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "description": "HTTP(S) URL downloaded by Pocket ID. The URL is sent to Pocket ID only when it's changed.",
+                      "pattern": "^https?://[^/\\s?#]+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "set exactly one of url or filePath",
+                      "rule": "has(self.url) != has(self.filePath)"
+                    }
+                  ]
+                },
+                "emailLogo": {
+                  "additionalProperties": false,
+                  "description": "UIImage sets one application image.",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path inside the Pocket ID container. Locks the image in the UI.\nSets the image's environment variable, such as LOGO_LIGHT_PATH for logoLight.",
+                      "pattern": "^/.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "description": "HTTP(S) URL downloaded by Pocket ID. The URL is sent to Pocket ID only when it's changed.",
+                      "pattern": "^https?://[^/\\s?#]+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "set exactly one of url or filePath",
+                      "rule": "has(self.url) != has(self.filePath)"
+                    }
+                  ]
+                },
+                "favicon": {
+                  "additionalProperties": false,
+                  "description": "UIImage sets one application image.",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path inside the Pocket ID container. Locks the image in the UI.\nSets the image's environment variable, such as LOGO_LIGHT_PATH for logoLight.",
+                      "pattern": "^/.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "description": "HTTP(S) URL downloaded by Pocket ID. The URL is sent to Pocket ID only when it's changed.",
+                      "pattern": "^https?://[^/\\s?#]+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "set exactly one of url or filePath",
+                      "rule": "has(self.url) != has(self.filePath)"
+                    }
+                  ]
+                },
+                "font": {
+                  "additionalProperties": false,
+                  "description": "UIFont sets the title font, overriding appearance.font.",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path to the title font inside the Pocket ID container.\nSets the FONT_PATH environment variable.",
+                      "pattern": "^/.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "filePath"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "logoDark": {
+                  "additionalProperties": false,
+                  "description": "UIImage sets one application image.",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path inside the Pocket ID container. Locks the image in the UI.\nSets the image's environment variable, such as LOGO_LIGHT_PATH for logoLight.",
+                      "pattern": "^/.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "description": "HTTP(S) URL downloaded by Pocket ID. The URL is sent to Pocket ID only when it's changed.",
+                      "pattern": "^https?://[^/\\s?#]+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "set exactly one of url or filePath",
+                      "rule": "has(self.url) != has(self.filePath)"
+                    }
+                  ]
+                },
+                "logoLight": {
+                  "additionalProperties": false,
+                  "description": "UIImage sets one application image.",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path inside the Pocket ID container. Locks the image in the UI.\nSets the image's environment variable, such as LOGO_LIGHT_PATH for logoLight.",
+                      "pattern": "^/.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "description": "HTTP(S) URL downloaded by Pocket ID. The URL is sent to Pocket ID only when it's changed.",
+                      "pattern": "^https?://[^/\\s?#]+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "set exactly one of url or filePath",
+                      "rule": "has(self.url) != has(self.filePath)"
+                    }
+                  ]
+                },
+                "squareLogo": {
+                  "additionalProperties": false,
+                  "description": "PNG icon for home screens and link previews (Pocket ID 3.6+).",
+                  "properties": {
+                    "filePath": {
+                      "description": "Absolute path inside the Pocket ID container. Locks the image in the UI.\nSets the image's environment variable, such as LOGO_LIGHT_PATH for logoLight.",
+                      "pattern": "^/.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "description": "HTTP(S) URL downloaded by Pocket ID. The URL is sent to Pocket ID only when it's changed.",
+                      "pattern": "^https?://[^/\\s?#]+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "x-kubernetes-validations": [
+                    {
+                      "message": "set exactly one of url or filePath",
+                      "rule": "has(self.url) != has(self.filePath)"
+                    }
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "homePageUrl": {
               "description": "Post-login redirect page.\nSets HOME_PAGE_URL. See https://pocket-id.org/docs/configuration/environment-variables.",
               "type": [
@@ -5376,6 +5646,14 @@
           "rule": "has(self.external) == has(oldSelf.external)"
         },
         {
+          "message": "ui.assets filePath requires a managed instance",
+          "rule": "!has(self.external) || [self.?ui.assets.logoLight.filePath, self.?ui.assets.logoDark.filePath, self.?ui.assets.emailLogo.filePath, self.?ui.assets.favicon.filePath, self.?ui.assets.squareLogo.filePath, self.?ui.assets.backgroundImage.filePath, self.?ui.assets.defaultProfilePicture.filePath, self.?ui.assets.font.filePath].all(p, !p.hasValue())"
+        },
+        {
+          "message": "ui.assets URLs require uiConfigDisabled to be false or unset",
+          "rule": "has(self.external) || !self.?uiConfigDisabled.orValue(false) || [self.?ui.assets.logoLight.url, self.?ui.assets.logoDark.url, self.?ui.assets.emailLogo.url, self.?ui.assets.favicon.url, self.?ui.assets.squareLogo.url, self.?ui.assets.backgroundImage.url, self.?ui.assets.defaultProfilePicture.url].all(u, !u.hasValue())"
+        },
+        {
           "message": "fileBackend must be 's3' (or unset) when s3 config is present",
           "rule": "!has(self.s3) || !has(self.fileBackend) || self.fileBackend == 's3'"
         },
@@ -5393,6 +5671,16 @@
       "additionalProperties": false,
       "description": "status defines the observed state of PocketIDInstance.",
       "properties": {
+        "appliedAssetUrls": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Image URLs the operator last successfully applied, keyed by asset name.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "conditions": {
           "description": "Conditions represent the current state of the Instance resource.",
           "items": {
