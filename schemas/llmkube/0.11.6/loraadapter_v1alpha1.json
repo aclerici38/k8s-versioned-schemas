@@ -27,7 +27,7 @@
       "properties": {
         "inferenceServiceRef": {
           "additionalProperties": false,
-          "description": "InferenceServiceRef names the InferenceService this adapter should\nbe loaded into. The reconciler resolves it; if it points at a\nnon-sglang runtime, Available=False with reason RuntimeMismatch.",
+          "description": "InferenceServiceRef names the InferenceService this adapter should\nbe loaded into. The reconciler resolves it; if it points at a\nruntime other than sglang, vllm, or llamacpp, Available=False with\nreason RuntimeMismatch.",
           "properties": {
             "name": {
               "description": "Name is the name of the target InferenceService. Must exist in\nNamespace (or be omitted to default to this resource's namespace).",
@@ -47,14 +47,14 @@
           "type": "object"
         },
         "name": {
-          "description": "Name is the SGLang-side adapter handle. Operators quote this in\ninference requests to pick the adapter. Must be unique within the\ntarget InferenceService's loaded set; the SGLang HTTP API rejects\nduplicates with 409.",
+          "description": "Name is the adapter handle. Operators quote this in inference\nrequests to pick the adapter. Must be unique within the target\nInferenceService's loaded set; the runtime HTTP API rejects\nduplicates.",
           "maxLength": 63,
           "minLength": 1,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
           "type": "string"
         },
         "path": {
-          "description": "Path is the path on disk inside the SGLang container where the\nadapter weights are mounted. SGLang reads from this path when\n/load_lora_adapter is invoked, so it must be reachable from the\ninference pod (typically via a PVC exposed in\nInferenceService.spec.extraVolumes) at the path the operator\nchose. The controller does not auto-mount.",
+          "description": "Path is the path on disk inside the serving container where the\nadapter weights are mounted. The controller does not download or\nauto-mount adapter files; mount them with extraVolumes and\nextraVolumeMounts or stage them through the Model's file list. llama.cpp\ncompares this path against spec.loraAdapters and any --lora or\n--lora-scaled flags already in spec.extraArgs.",
           "minLength": 1,
           "type": "string"
         }
@@ -71,7 +71,7 @@
       "description": "status defines the observed state of LoRAAdapter",
       "properties": {
         "conditions": {
-          "description": "conditions represent the current state of the LoRAAdapter\nresource.\n\nStandard condition types include:\n- \"Available\": the spec is well-formed and target InferenceService\n  exists with runtime == sglang.\n- \"Loaded\": the adapter has been POSTed to SGLang and SGLang\n  reported success (or, on teardown, acknowledged the unload).\n- \"Error\": a reconcile step failed; the message carries the\n  underlying reason (runtime mismatch, HTTP failure, etc.).\n\nThe status of each condition is one of True, False, or Unknown.",
+          "description": "conditions represent the current state of the LoRAAdapter\nresource.\n\nStandard condition types include:\n- \"Available\": the spec is well-formed and target InferenceService\n  exists with a supported runtime (sglang, vllm, or llamacpp).\n- \"Loaded\": the adapter is loaded on every ready pod for vLLM,\n  accepted by SGLang, or configured as a llama.cpp startup adapter.\n- \"Error\": a reconcile step failed; the message carries the\n  underlying reason (runtime mismatch, disabled LoRA, HTTP failure,\n  etc.).\n\nThe status of each condition is one of True, False, or Unknown.",
           "items": {
             "additionalProperties": false,
             "description": "Condition contains details for one aspect of the current state of this API Resource.",
@@ -137,7 +137,7 @@
           "x-kubernetes-list-type": "map"
         },
         "lastLoadedAt": {
-          "description": "LastLoadedAt is when the adapter was last successfully loaded\ninto SGLang. Re-loads (after a SGLang pod restart, for example)\nupdate this field.",
+          "description": "LastLoadedAt is when the adapter was last successfully loaded\ninto the runtime. Re-loads (after a pod restart, for example)\nupdate this field.",
           "format": "date-time",
           "type": [
             "string",
@@ -145,7 +145,7 @@
           ]
         },
         "loadedPath": {
-          "description": "LoadedPath is the path SGLang has accepted for this adapter. Set\nafter a successful POST /load_lora_adapter response. Empty before\nthe first successful load.",
+          "description": "LoadedPath is the path the runtime accepted for this adapter. Set\nafter a successful load response; for llama.cpp it records the\nmatching configured startup path. Empty before the first successful\nload.",
           "type": [
             "string",
             "null"

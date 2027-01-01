@@ -669,18 +669,22 @@ spec:
                       description: |-
                         APIKeySecretRef names a Secret key holding the API key callers must
                         present as "Authorization: Bearer <key>". vLLM reads it as VLLM_API_KEY;
-                        SGLang's launcher writes LLMKUBE_API_KEY to a private, memory-backed
-                        config file and unsets the variable before starting SGLang. kubectl exec
-                        sessions still receive LLMKUBE_API_KEY from the container's Secret reference.
+                        Dlúth reads it as DLUTH_API_KEY; SGLang's launcher writes LLMKUBE_API_KEY
+                        to a private, memory-backed config file and unsets the variable before
+                        starting SGLang. kubectl exec sessions still receive the variable from the
+                        container's Secret reference.
                         The key stays out of the pod spec and OS process arguments, but SGLang may still print
                         api_key in its startup log (verified on v0.5.19). Treat pod logs and any
                         downstream log storage as credentials until upstream redacts api_key
                         and admin_api_key. vLLM does not have this command-line/log exposure.
-                        Both runtimes leave /health and /metrics open, so probes keep working.
-                        Supported for runtime vllm and sglang. A key change takes effect when the
-                        pods restart. An --api-key already in extraArgs wins; LLMKube then adds
-                        nothing. Cannot be combined with gateway.enabled: the gateway does not
-                        forward the key. Not supported on ModelRouter.
+                        All three runtimes leave /health and /metrics open, so probes keep working
+                        (Dlúth also leaves /idle open).
+                        Supported for runtime vllm, sglang and dluth. A key change takes effect when the
+                        pods restart. An --api-key already in extraArgs wins for the runtimes that
+                        take the flag; LLMKube then adds nothing. Dlúth takes no command-line key:
+                        it reads only DLUTH_API_KEY, so an --api-key in extraArgs would be an
+                        unknown-argument error there. Cannot be combined with gateway.enabled: the
+                        gateway does not forward the key. Not supported on ModelRouter.
                       properties:
                         key:
                           description: The key of the secret to select from.  Must be a valid secret key.
@@ -815,15 +819,63 @@ spec:
                 mcpServer:
                   description: |-
                     MCPServer optionally exposes this router as a Model Context Protocol
-                    endpoint. Inactive until the Phase 3 MCP feature lands; the field is
-                    reserved in the schema for forward compatibility.
+                    endpoint at /mcp. Opt-in; inactive unless enabled. Proxy data plane
+                    only.
                   properties:
+                    credentialsSecretRef:
+                      description: |-
+                        CredentialsSecretRef points to a Kubernetes Secret holding this proxy's
+                        OAuth client registration: the keys OAUTH_CLIENT_ID and
+                        OAUTH_CLIENT_SECRET, injected as environment variables like external
+                        provider credentials. Required when Enabled.
+                      properties:
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                      type: object
+                      x-kubernetes-map-type: atomic
                     enabled:
                       description: |-
-                        Enabled toggles MCP exposure. Default false. When true (after Phase
-                        3 lands), the router-proxy serves an MCP endpoint at /mcp using
-                        Streamable HTTP transport and OAuth 2.1.
+                        Enabled toggles MCP exposure. Default false. When true, the router-proxy
+                        serves an MCP endpoint at /mcp using stateless Streamable HTTP transport
+                        and requires an OAuth 2.1 access token validated at Issuer.
                       type: boolean
+                    headerKey:
+                      description: |-
+                        HeaderKey is the trusted request header the verified TeamClaim value is
+                        written to for team budgets, flow control and rule matching. On /mcp the
+                        verified value also overwrites every header a team-scoped budget or the
+                        flow-control tenant selector reads; those headers are removed when the
+                        claim is absent. Defaults to "x-llmkube-team".
+                      type: string
+                    issuer:
+                      description: |-
+                        Issuer is the authorization server's issuer identifier URL. The proxy
+                        discovers authorization server metadata from
+                        <issuer>/.well-known/oauth-authorization-server and publishes Issuer in
+                        the Protected Resource Metadata. Required when Enabled.
+                      type: string
+                    resourceURL:
+                      description: |-
+                        ResourceURL is the canonical URI MCP clients use to reach this server
+                        (for example https://router.example.com/mcp). Its path must be /mcp.
+                        It is published as the Protected Resource Metadata resource and must
+                        match the access token's audience. Required when Enabled.
+                      type: string
+                    teamClaim:
+                      description: |-
+                        TeamClaim names the access token claim whose value is mapped onto
+                        HeaderKey for team budgets, flow control, rule matching and
+                        policy.auth.allowlists. A present claim in the introspection response
+                        must be a non-empty string; an absent claim leaves no team identity.
+                        Defaults to "team".
+                      type: string
                   type: object
                 policy:
                   description: Policy holds cross-cutting controls (budgets, classification, audit).
@@ -1045,6 +1097,34 @@ spec:
                         Classification configures how the router determines the data
                         classification of an inbound request.
                       properties:
+                        guardrails:
+                          description: |-
+                            Guardrails configures an external gRPC classifier the router-proxy
+                            calls on every request in detector or hybrid mode. Transport, timeout,
+                            invalid-response, and guardrails request-text failures reject the
+                            request with HTTP 503 rather than bypassing policy; client cancellation
+                            remains 499, and a malformed request body rejected before classification
+                            returns 400. Proxy data plane only; requires mode detector or hybrid.
+                          properties:
+                            address:
+                              description: |-
+                                Address is the host:port of the gRPC service implementing
+                                llmkube.guardrails.v1.Classifier/Classify. Plaintext gRPC is used;
+                                the request text, model and path are sent to this address.
+                              maxLength: 512
+                              minLength: 1
+                              type: string
+                            timeout:
+                              description: |-
+                                Timeout bounds each Classify call. Defaults to 2s; must be between
+                                100ms and 30s. A timeout rejects the request with HTTP 503.
+                              type: string
+                              x-kubernetes-validations:
+                                - message: timeout must be between 100ms and 30s
+                                  rule: duration(self) >= duration('100ms') && duration(self) <= duration('30s')
+                          required:
+                            - address
+                          type: object
                         headerKey:
                           description: |-
                             HeaderKey is the request header carrying the classification.
@@ -1054,17 +1134,18 @@ spec:
                           default: header-only
                           description: |-
                             Mode determines how the router determines a request's
-                            classification.
+                            classification on dataPlane: Proxy.
                             "header-only" (default) trusts the request header
                               (HeaderKey, defaults to x-llmkube-classification) and never reads
-                              a classification from the request body. It is the only implemented
-                              mode.
-                            "detector" and "hybrid" are reserved for a future in-proxy content
-                              classifier (#441) and are refused today. On dataPlane: Proxy the
-                              webhook rejects them and a router that sets either is not
-                              Validated (reason ClassifierNotImplemented when nothing else in the
-                              spec is invalid). On dataPlane: Gateway and AgentGateway a
-                              dataClassification match under either is refused.
+                              a classification from the request body.
+                            "detector" ignores the classification header and classifies the
+                              request content with the built-in detector, plus the guardrails
+                              callout when configured.
+                            "hybrid" uses a sensitive classification header when present;
+                              otherwise it uses the detector or guardrails result, and a sensitive
+                              content finding elevates a non-sensitive header.
+                            On dataPlane: Gateway and AgentGateway a dataClassification match
+                            under detector or hybrid is refused.
                           enum:
                             - header-only
                             - detector
@@ -1080,6 +1161,120 @@ spec:
                             type: string
                           type: array
                       type: object
+                    flowControl:
+                      description: |-
+                        FlowControl configures request-level admission control on the
+                        router-proxy: priority tiers, bounded per-backend concurrency and
+                        queue depth, per-tenant fair-share queuing within a priority tier,
+                        and load shedding when a queue is full or a request outlives its
+                        wait budget. nil disables flow control entirely. Proxy data plane
+                        only.
+                      properties:
+                        backends:
+                          description: |-
+                            Backends bounds concurrency and queue depth for the named backends.
+                            A backend not listed is not flow-controlled. At least one entry is
+                            required.
+                          items:
+                            description: FlowControlBackend bounds one backend's concurrent dispatches and queue.
+                            properties:
+                              maxConcurrent:
+                                description: |-
+                                  MaxConcurrent is the requests this backend serves at once per proxy
+                                  replica. A request that finds no slot waits in the backend's queue
+                                  until a slot frees or its wait budget expires.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                              maxQueueDepth:
+                                description: |-
+                                  MaxQueueDepth is the total requests that may wait in this backend's
+                                  queue across all priority tiers. Zero means no queue: a request that
+                                  finds no slot is shed immediately. When the queue is full, a request
+                                  of higher priority evicts the newest request in the lowest queued
+                                  tier; otherwise the incoming request is shed.
+                                format: int32
+                                minimum: 0
+                                type: integer
+                              name:
+                                description: Name references ModelRouter.spec.backends[].name.
+                                type: string
+                            required:
+                              - maxConcurrent
+                              - name
+                            type: object
+                          minItems: 1
+                          type: array
+                        defaultPriority:
+                          default: interactive
+                          description: |-
+                            DefaultPriority is the priority tier for requests that no rule and
+                            no configured priority header classifies. Defaults to "interactive".
+                          enum:
+                            - critical
+                            - interactive
+                            - background
+                            - batch
+                          type: string
+                        maxWait:
+                          description: |-
+                            MaxWait is the longest a request may wait in a flow-control queue
+                            before it is rejected with HTTP 503 and outcome flow_control_timeout.
+                            Required; bounded to 100ms..30m. A tier's MaxWait overrides it.
+                          type: string
+                        priorityHeader:
+                          description: |-
+                            PriorityHeader names a request header whose value is a priority
+                            tier (critical, interactive, background, or batch, case-insensitive).
+                            Setting it opts in to trusting that header: the router-proxy does not
+                            authenticate requests in dataPlane: Proxy, so configure it only behind
+                            a gateway that verifies the caller and overwrites or strips the
+                            header. Unset means priority headers are ignored.
+                          maxLength: 64
+                          pattern: ^[A-Za-z0-9!#$%&'*+.^_|~-]+$
+                          type: string
+                        tenantHeader:
+                          description: |-
+                            TenantHeader names the request header carrying the tenant identifier
+                            used for fair-share dispatch within a priority tier. Defaults to
+                            "x-llmkube-team". Requests with no value share one anonymous bucket.
+                            The value is client-supplied unless an upstream gateway sets it, so
+                            rotate/overwrite it there for meaningful fairness.
+                          maxLength: 64
+                          pattern: ^[A-Za-z0-9!#$%&'*+.^_|~-]+$
+                          type: string
+                        tiers:
+                          description: |-
+                            Tiers override MaxWait per priority tier. A tier whose entry omits
+                            MaxWait, or a tier not listed, uses MaxWait. Each tier may appear at
+                            most once.
+                          items:
+                            description: FlowControlTier overrides the queue wait budget for one priority tier.
+                            properties:
+                              maxWait:
+                                description: |-
+                                  MaxWait is this tier's queue wait budget, bounded to 100ms..30m.
+                                  Unset inherits spec.policy.flowControl.maxWait.
+                                type: string
+                              name:
+                                description: |-
+                                  Name is the priority tier: critical, interactive, background, or
+                                  batch.
+                                enum:
+                                  - critical
+                                  - interactive
+                                  - background
+                                  - batch
+                                type: string
+                            required:
+                              - name
+                            type: object
+                          maxItems: 4
+                          type: array
+                      type: object
+                      x-kubernetes-validations:
+                        - message: policy.flowControl.maxWait is required
+                          rule: has(self.maxWait)
                   type: object
                 proxy:
                   description: |-
@@ -2450,11 +2645,13 @@ spec:
                           dataClassification:
                             description: |-
                               DataClassification matches if the inbound request carries any of
-                              these classifications. The classification is the value of the
-                              request header named by Policy.Classification.HeaderKey
-                              (x-llmkube-classification by default); the router does not classify
-                              the request body, so a request without the header matches no
-                              dataClassification rule. Common values: "public", "internal",
+                              these classifications. Under mode "header-only" the classification is
+                              the value of the header named by Policy.Classification.HeaderKey
+                              (x-llmkube-classification by default); the router does not read the
+                              request body. Under mode "detector" or "hybrid" on dataPlane: Proxy,
+                              the router-proxy resolves the classification from request content and
+                              any configured guardrails callout, and a sensitive detector result can
+                              elevate a non-sensitive header. Common values: "public", "internal",
                               "confidential", "pii", "phi".
                             items:
                               type: string
@@ -2506,6 +2703,19 @@ spec:
                         description: Name is used in audit logs and metrics labels.
                         pattern: ^[a-z0-9][a-z0-9-]{0,62}$
                         type: string
+                      priority:
+                        description: |-
+                          Priority assigns a flow-control priority tier to requests this rule
+                          matches: critical, interactive, background, or batch (highest to
+                          lowest). It takes precedence over policy.flowControl.priorityHeader
+                          and defaultPriority. Requires spec.policy.flowControl, and is
+                          enforced only on dataPlane: Proxy.
+                        enum:
+                          - critical
+                          - interactive
+                          - background
+                          - batch
+                        type: string
                       route:
                         description: Route is the action taken when this rule matches.
                         properties:
@@ -2529,15 +2739,23 @@ spec:
                               Backends is a ModelPool member that is not resident and the resident
                               member is busy. "Wait" (default) holds the request open until the
                               incumbent drains and the target loads, bounded by the pool's
-                              swapBudget. "IfIdle" only starts a swap when the incumbent is idle;
-                              while it is busy the pooled backend is skipped immediately and the
-                              request falls through to the next entry in Backends, so a rule such
+                              swapBudget. Against an idle incumbent, both modes first wait out the
+                              pool's swapDelay before swapping. "IfIdle" only starts a swap when the
+                              incumbent is idle; while it is busy the pooled backend is skipped
+                              immediately and the request falls through to the next entry in Backends, so a rule such
                               as [preferred-model, resident-model] serves on whichever is warm
-                              instead of queueing behind in-flight work. Non-pooled backends and
-                              same-model requests are unaffected.
+                              instead of queueing behind in-flight work. "AnyLoaded" skips every
+                              pooled backend whose member is not resident and serves the first
+                              resident member among Backends, even while that member is idle; only
+                              when none of the rule's backends served the request does it load the
+                              first eligible backend under Wait semantics; a resident member that
+                              answers 5xx or refuses a connection fails over and loads the next
+                              listed backend. Non-pooled backends and same-model requests are
+                              unaffected.
                             enum:
                               - Wait
                               - IfIdle
+                              - AnyLoaded
                             type: string
                           strategy:
                             default: primary-fallback
